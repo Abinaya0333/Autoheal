@@ -156,3 +156,6 @@ Verifies that the FastAPI control-plane service is running.
 - `GET /api/self-healing/policies`, `GET /api/self-healing/policies/{deployment_id}`, & `PUT /api/self-healing/policies/{deployment_id}` — Manage per-deployment recovery policies.
 - `GET /api/self-healing/events` & `GET /api/self-healing/events/{event_id}` — Inspect self-healing audit trail and summary counts.
 - `POST /api/self-healing/deployments/{deployment_id}/recover` — Trigger manual recovery subject to policy, ownership, cooldown, and retry limits.
+- `GET /api/incidents`, `GET /api/incidents/{incident_id}`, `POST /api/incidents/{incident_id}/analyze`, `GET /api/incidents/{incident_id}/analysis`, `POST /api/incidents/{incident_id}/resolve` — Evidence-grounded incident diagnosis (`GPT-4o-mini` / OpenAI-compatible AI or deterministic rule-based fallback).
+- `GET /api/applications/{application_id}/versions` — Persistent deployment version history with SHA256 image identities and `verified_healthy` tracking.
+- `GET /api/rollback/policies`, `PUT /api/rollback/policies/{application_id}`, `GET /api/rollback/events`, `POST /api/rollback/deployments/{deployment_id}/preview`, `POST /api/rollback/deployments/{deployment_id}/execute` — Controlled rollback planning, policy guardrails, health-verified container promotion, and audit history.
