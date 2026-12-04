@@ -1,133 +1,94 @@
-# AutoHealCloud API Documentation (Stage 2)
+# AutoHealCloud API Documentation (Stage 3)
 
 Base URL (local development): `http://127.0.0.1:8000`
 
-Interactive OpenAPI docs (when the FastAPI server is running):
+Interactive OpenAPI docs:
 - Swagger UI: `http://127.0.0.1:8000/docs`
 - ReDoc: `http://127.0.0.1:8000/redoc`
 
 ---
 
-## Health Endpoints
+## Health & Application Endpoints (Stages 0–2)
 
-### `GET /api/health`
-Returns the health status of the AutoHealCloud backend service.
+- `GET /api/health` — Returns `{"status": "healthy", "service": "auto-heal-cloud"}`.
+- `POST /api/applications/validate` — Validates a public GitHub HTTPS URL and remote accessibility.
+- `POST /api/applications/clone` — Shallow-clones a validated repository into an isolated UUID workspace.
+- `POST /api/applications` — Registers a cloned application (`status: READY`).
+- `GET /api/applications` & `GET /api/applications/{application_id}` — Lists or retrieves registered applications.
+- `POST /api/applications/{application_id}/inspect` — Statically detects framework, package manager, build commands, and start entrypoints.
+- `POST /api/applications/{application_id}/build` — Creates and executes an isolated Docker build record.
+- `GET /api/applications/{application_id}/builds` & `GET /api/builds/{build_id}` — Lists build history or retrieves a build record.
 
-**Response (`200 OK`):**
+---
+
+## Deployment & Runtime Endpoints (Stage 3)
+
+### `POST /api/applications/{application_id}/deploy`
+Deploys a `SUCCESS` build into an isolated running Docker container.
+
+**Request Body (optional):**
 ```json
 {
-  "status": "healthy",
-  "service": "auto-heal-cloud"
+  "build_id": "8e3b2e91-1f54-4a2b-a860-5c17d9a77e11"
 }
 ```
-
----
-
-## Application Endpoints (Stage 1)
-
-### `POST /api/applications/validate`
-Validates a GitHub HTTPS repository URL, extracts owner/repository names, and verifies public accessibility (and optional branch existence) via non-interactive `git ls-remote`.
-
-### `POST /api/applications/clone`
-Generates a unique `application_id` (UUID) and shallow-clones a validated public GitHub repository into an isolated workspace directory (`WORKSPACE_ROOT/<application_id>`).
-
-### `POST /api/applications`
-Registers a successfully cloned repository in PostgreSQL with initial status `READY`. Prevents duplicate registrations for the same `(repository_url, branch_name)`.
-
-### `GET /api/applications`
-Lists all registered applications ordered newest first (`{"items": [...], "total": N}`).
-
-### `GET /api/applications/{application_id}`
-Retrieves metadata for a single registered application by ID.
-
----
-
-## Build Engine Endpoints (Stage 2)
-
-### `POST /api/applications/{application_id}/inspect`
-Statically inspects a registered application's cloned workspace without executing code.
-
-**Response (`200 OK`):**
-```json
-{
-  "application_id": "2c8d3f0a-7c5c-4c36-9f6b-1e2f90d4a112",
-  "supported": true,
-  "detected_framework": "nodejs",
-  "package_manager": "npm",
-  "install_command": "npm ci --ignore-scripts --no-audit --no-fund",
-  "build_command": "npm run build",
-  "requires_build_step": true,
-  "detected_files": ["package.json", "package-lock.json"],
-  "metadata": {
-    "name": "sample-app",
-    "version": "1.0.0",
-    "detected_stack": ["React", "Vite"],
-    "dependency_count": 2,
-    "script_names": ["build", "dev"],
-    "has_dockerfile": false
-  },
-  "warnings": [],
-  "errors": []
-}
-```
-
-**Error Responses:**
-- `400 Bad Request`: Invalid `application_id` UUID format or missing cloned workspace.
-- `404 Not Found`: Application is not registered.
-
----
-
-### `POST /api/applications/{application_id}/build`
-Creates a `builds` record in PostgreSQL (`PENDING -> INSPECTING -> BUILDING -> SUCCESS | FAILED`), inspects the workspace, and executes the build inside an isolated temporary Docker container.
+If `build_id` is omitted, the latest build for `application_id` is used (must have `build_status == "SUCCESS"`).
 
 **Response (`201 Created`):**
 ```json
 {
+  "deployment_id": "d4b7a21e-6c9f-4e1a-9b3e-0a1b2c3d4e5f",
+  "application_id": "2c8d3f0a-7c5c-4c36-9f6b-1e2f90d4a112",
   "build_id": "8e3b2e91-1f54-4a2b-a860-5c17d9a77e11",
-  "application_id": "2c8d3f0a-7c5c-4c36-9f6b-1e2f90d4a112",
-  "detected_framework": "nodejs",
-  "package_manager": "npm",
-  "build_status": "SUCCESS",
-  "build_started_at": "2026-12-04T10:15:00Z",
-  "build_completed_at": "2026-12-04T10:15:18Z",
-  "build_error_summary": null,
-  "created_at": "2026-12-04T10:15:00Z"
+  "container_id": "a1b2c3d4e5f6...",
+  "container_name": "autohealcloud-app-2c8d3f0a-d4b7a21e",
+  "deployment_status": "RUNNING",
+  "assigned_port": 18000,
+  "application_url": "http://127.0.0.1:8000/apps/d4b7a21e-6c9f-4e1a-9b3e-0a1b2c3d4e5f/",
+  "created_at": "2026-12-04T10:30:00Z",
+  "started_at": "2026-12-04T10:30:04Z",
+  "stopped_at": null,
+  "deployment_error_summary": null
 }
 ```
 
-When a project is unsupported or a container build fails (including if Docker Desktop is unavailable), `build_status` is persisted as `FAILED` with a sanitized diagnostic in `build_error_summary`.
+**Error Responses:**
+- `400 Bad Request`: Invalid UUID, missing workspace, failed/incomplete build, or missing start command.
+- `404 Not Found`: Application or build not found.
+- `409 Conflict`: Active deployment (`PENDING`/`DEPLOYING`/`RUNNING`) already exists for the application.
 
 ---
 
-### `GET /api/applications/{application_id}/builds`
-Lists all build records associated with `application_id` ordered newest first.
-
-**Response (`200 OK`):**
-```json
-{
-  "application_id": "2c8d3f0a-7c5c-4c36-9f6b-1e2f90d4a112",
-  "items": [],
-  "total": 0
-}
-```
+### `GET /api/applications/{application_id}/deployments`
+Lists all deployments for `application_id` ordered newest first.
 
 ---
 
-### `GET /api/builds/{build_id}`
-Retrieves a single build record by `build_id`. Returns `400 Bad Request` for malformed UUIDs and `404 Not Found` if not found.
+### `GET /api/deployments/{deployment_id}`
+Retrieves details for a single deployment record.
 
 ---
 
-## Error Response Format
+### `POST /api/deployments/{deployment_id}/stop`
+Stops a `RUNNING` deployment container, sets `deployment_status = STOPPED`, records `stopped_at`, and revokes reverse-proxy access.
 
-All HTTP, validation, database, and unexpected server errors return structured JSON without exposing internal stack traces, secrets, or filesystem paths:
+---
 
-```json
-{
-  "error": {
-    "type": "http_error",
-    "status_code": 404,
-    "message": "Application not found."
-  }
-}
-```
+### `POST /api/deployments/{deployment_id}/restart`
+Restarts a `RUNNING` or `STOPPED` deployment container and restores `RUNNING` status. Rejects restarting a `STOPPED` deployment with `409 Conflict` if another active deployment is already running for the application.
+
+---
+
+### `DELETE /api/deployments/{deployment_id}`
+Force-removes the Docker container (if present), removes the Nginx route, and deletes the deployment record (`{"deleted": true, "deployment_id": "..."}`).
+
+---
+
+## Secure Application Access Gateway
+
+### `ANY /apps/{deployment_id}/{subpath}`
+Forwards HTTP traffic to a `RUNNING` deployment's `127.0.0.1:{assigned_port}` listener.
+- Returns `400` for malformed `deployment_id`.
+- Returns `404` for unknown `deployment_id`.
+- Returns `503` when `deployment_status != "RUNNING"` (stopped/failed deployments are inaccessible).
+- Returns `403` if `assigned_port` is outside `DEPLOY_PORT_MIN..DEPLOY_PORT_MAX`.

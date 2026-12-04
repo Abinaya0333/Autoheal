@@ -27,6 +27,7 @@ class Settings(BaseSettings):
 
     api_host: str = Field(default="127.0.0.1")
     api_port: int = Field(default=8000)
+    public_base_url: str = Field(default="http://127.0.0.1:8000")
     cors_origins: str = Field(default="http://localhost:5173,http://127.0.0.1:5173")
 
     workspace_root: Optional[str] = Field(default=None)
@@ -35,6 +36,14 @@ class Settings(BaseSettings):
     build_memory_limit: str = Field(default="512m")
     build_nano_cpus: int = Field(default=1_000_000_000, ge=250_000_000, le=4_000_000_000)
     build_pids_limit: int = Field(default=128, ge=32, le=512)
+
+    deploy_port_min: int = Field(default=18000, ge=1024, le=65000)
+    deploy_port_max: int = Field(default=18999, ge=1024, le=65535)
+    deploy_memory_limit: str = Field(default="256m")
+    deploy_nano_cpus: int = Field(default=500_000_000, ge=100_000_000, le=4_000_000_000)
+    deploy_pids_limit: int = Field(default=64, ge=16, le=512)
+    deploy_network_name: str = Field(default="autohealcloud_apps_net")
+    nginx_generated_dir: Optional[str] = Field(default=None)
 
     postgres_host: Optional[str] = Field(default=None)
     postgres_port: int = Field(default=5432)
@@ -49,6 +58,13 @@ class Settings(BaseSettings):
         if self.workspace_root:
             return Path(self.workspace_root).resolve()
         return (ROOT_DIR / "workspaces").resolve()
+
+    @property
+    def resolved_nginx_generated_dir(self) -> Path:
+        """Return directory for generated Nginx runtime upstream snippets."""
+        if self.nginx_generated_dir:
+            return Path(self.nginx_generated_dir).resolve()
+        return (ROOT_DIR / "infrastructure" / "nginx" / "generated").resolve()
 
     @property
     def cors_origin_list(self) -> List[str]:

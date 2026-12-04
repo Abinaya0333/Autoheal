@@ -35,6 +35,7 @@ class BuildConfiguration:
     install_args: list[str]
     build_args: Optional[list[str]] = None
     requires_build_step: bool = False
+    start_args: Optional[list[str]] = None
 
 
 @dataclass
@@ -199,6 +200,30 @@ def _detect_node_project(
 
     detected_stack = [label for pkg_name, label in _NODE_STACK_HINTS if pkg_name in all_dep_names]
 
+    has_start_script = isinstance(scripts.get("start"), str) and bool(scripts["start"].strip())
+    if has_start_script:
+        if package_manager == "pnpm":
+            start_args: Optional[list[str]] = ["sh", "-c", "PATH=/tmp/bin:$PATH pnpm run start"]
+        elif package_manager == "yarn":
+            start_args = ["yarn", "start"]
+        else:
+            start_args = ["npm", "run", "start"]
+    else:
+        entry_file = next(
+            (
+                candidate
+                for candidate in ("server.js", "index.js", "app.js", "src/index.js", "src/server.js")
+                if _safe_workspace_file(workspace_dir, candidate) is not None
+            ),
+            None,
+        )
+        if entry_file:
+            start_args = ["node", entry_file]
+        elif "vite" in all_dep_names and has_build_script:
+            start_args = ["npx", "--no-install", "vite", "preview", "--host", "0.0.0.0", "--port", "8080"]
+        else:
+            start_args = None
+
     metadata = {
         "name": pkg_data.get("name"),
         "version": pkg_data.get("version"),
@@ -207,6 +232,7 @@ def _detect_node_project(
         "dependency_count": len(all_dep_names),
         "script_names": sorted(str(k) for k in scripts.keys()),
         "has_dockerfile": has_dockerfile,
+        "has_start_command": start_args is not None,
     }
 
     return ProjectInspectionResult(
@@ -227,6 +253,7 @@ def _detect_node_project(
             install_args=install_args,
             build_args=build_args,
             requires_build_step=has_build_script,
+            start_args=start_args,
         ),
     )
 
@@ -387,6 +414,42 @@ def _detect_python_project(
     combined_dep_text = " ".join(req_entries + [str(d) for d in pep621_deps]).lower()
     detected_stack = [label for pkg, label in _PYTHON_STACK_HINTS if pkg in combined_dep_text]
 
+    if any(pkg in combined_dep_text for pkg in ("fastapi", "uvicorn")):
+        if _safe_workspace_file(workspace_dir, "app/main.py") is not None:
+            start_args: Optional[list[str]] = [
+                "python",
+                "-m",
+                "uvicorn",
+                "app.main:app",
+                "--host",
+                "0.0.0.0",
+                "--port",
+                "8080",
+            ]
+        elif _safe_workspace_file(workspace_dir, "main.py") is not None:
+            start_args = [
+                "python",
+                "-m",
+                "uvicorn",
+                "main:app",
+                "--host",
+                "0.0.0.0",
+                "--port",
+                "8080",
+            ]
+        else:
+            start_args = None
+    else:
+        py_entry = next(
+            (
+                candidate
+                for candidate in ("app.py", "main.py", "server.py")
+                if _safe_workspace_file(workspace_dir, candidate) is not None
+            ),
+            None,
+        )
+        start_args = ["python", py_entry] if py_entry else None
+
     metadata = {
         "name": project_section.get("name") or poetry_section.get("name"),
         "version": project_section.get("version") or poetry_section.get("version"),
@@ -394,6 +457,7 @@ def _detect_python_project(
         "detected_stack": detected_stack,
         "dependency_count": len(req_entries) if req_entries else len(pep621_deps),
         "has_dockerfile": has_dockerfile,
+        "has_start_command": start_args is not None,
     }
 
     return ProjectInspectionResult(
@@ -414,6 +478,7 @@ def _detect_python_project(
             install_args=install_args,
             build_args=None,
             requires_build_step=False,
+            start_args=start_args,
         ),
     )
 

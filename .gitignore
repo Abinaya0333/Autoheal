@@ -6,6 +6,7 @@
 
 # Controlled cloned repository workspaces
 workspaces/
+infrastructure/nginx/generated/
 
 # Python
 __pycache__/

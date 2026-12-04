@@ -2,8 +2,8 @@
 
 **AutoHealCloud** is a self-hosted mini-cloud hosting platform built for the **Clash of Commits** hackathon. Its goal is to build, run, isolate, monitor, and automatically roll back user repositories with AI-assisted diagnostics.
 
-> **Current Status: Stage 2 — Automated Application Build Engine**
-> Stage 2 adds static repository inspection (Node.js & Python manifest detection), validated build configuration planning, isolated temporary Docker build container execution via Docker SDK for Python, PostgreSQL `builds` persistence, and frontend inspection/build controls. Live runtime deployment, reverse proxy routing, telemetry streaming, and AI rollback remain deferred to later stages.
+> **Current Status: Stage 3 — Automated Application Deployment & Runtime Management Engine**
+> Stage 3 adds persistent Docker image management, isolated runtime container deployment with localhost port allocation (`18000–18999`), container lifecycle controls (Start, Stop, Restart, Remove), PostgreSQL `deployments` persistence, a validated reverse-proxy gateway (`/apps/{deployment_id}/`), and Nginx route generation. Live telemetry streams, crash recovery, AI repair, and rollback remain deferred to Stage 4+.
 
 ---
 
@@ -137,11 +137,16 @@ Verifies that the FastAPI control-plane service is running.
 }
 ```
 
-### Stage 1 & Stage 2 Endpoints
+### Stage 1–3 Endpoints
 - `POST /api/applications/validate` — Validate a public GitHub HTTPS URL and remote accessibility.
 - `POST /api/applications/clone` — Shallow-clone a repository into an isolated UUID workspace.
 - `POST /api/applications` — Register a cloned application in PostgreSQL (`READY`).
 - `GET /api/applications` & `GET /api/applications/{application_id}` — List and inspect registered applications.
-- `POST /api/applications/{application_id}/inspect` — Statically detect framework, package manager, and build commands.
+- `POST /api/applications/{application_id}/inspect` — Statically detect framework, package manager, build commands, and start entrypoints.
 - `POST /api/applications/{application_id}/build` — Create a build record (`PENDING -> INSPECTING -> BUILDING -> SUCCESS | FAILED`) and build inside an isolated Docker container.
 - `GET /api/applications/{application_id}/builds` & `GET /api/builds/{build_id}` — Retrieve build history and individual build details.
+- `POST /api/applications/{application_id}/deploy` — Build/reuse a persistent Docker image from a `SUCCESS` build and launch a hardened container (`PENDING -> DEPLOYING -> RUNNING | FAILED`).
+- `GET /api/applications/{application_id}/deployments` & `GET /api/deployments/{deployment_id}` — Retrieve deployment history and details.
+- `POST /api/deployments/{deployment_id}/stop` & `POST /api/deployments/{deployment_id}/restart` — Stop or restart a deployed container.
+- `DELETE /api/deployments/{deployment_id}` — Force-remove a deployed container and delete its record.
+- `ANY /apps/{deployment_id}/{path}` — Validated reverse-proxy gateway to `RUNNING` application containers.

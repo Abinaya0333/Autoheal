@@ -9,7 +9,7 @@ import {
 import { Card, CardContent, CardHeader } from '../components/Card';
 import StatCard from '../components/StatCard';
 import StatusBadge from '../components/StatusBadge';
-import { listApplications } from '../services/api';
+import { listApplicationDeployments, listApplications } from '../services/api';
 
 const PLATFORM_MODULES = [
   {
@@ -17,60 +17,64 @@ const PLATFORM_MODULES = [
     stack: 'React + Vite + Tailwind CSS',
     status: 'Ready',
     variant: 'healthy',
-    notes: 'GitHub repository submission, validation, cloning, and application details UI active.',
+    notes: 'GitHub submission, inspection, Docker build, and runtime deployment management active.',
   },
   {
-    name: 'Backend API Service',
-    stack: 'Python + FastAPI',
-    status: 'Stage 1 Active',
+    name: 'Backend API & Proxy Gateway',
+    stack: 'Python + FastAPI + Docker SDK',
+    status: 'Stage 3 Active',
     variant: 'accent',
-    notes: 'Exposes /api/health and /api/applications/* validation, cloning, and registration routes.',
+    notes: 'Manages repositories, builds, persistent images, container lifecycle, and /apps/{id} routing.',
   },
   {
     name: 'Database Layer',
     stack: 'PostgreSQL + SQLAlchemy',
     status: 'Configured',
     variant: 'neutral',
-    notes: 'Applications schema and environment-driven PostgreSQL connection configured.',
+    notes: 'Persists applications, builds, and runtime deployments via environment configuration.',
   },
   {
-    name: 'Automated Build Engine',
-    stack: 'Docker SDK + Node.js / Python Inspectors',
-    status: 'Stage 2 Active',
-    variant: 'accent',
-    notes: 'Static project inspection, isolated build containers, and PostgreSQL build history active.',
-  },
-  {
-    name: 'Runtime Deployment & AI Recovery',
-    stack: 'Nginx + WebSockets + GPT-4o-mini',
+    name: 'Telemetry & AI Auto-Recovery',
+    stack: 'WebSockets + GPT-4o-mini',
     status: 'Deferred',
     variant: 'neutral',
-    notes: 'Live routing, container deployment, telemetry, and auto-rollback begin in Stage 3+.',
+    notes: 'Live health monitoring streams, crash recovery, and automated rollback begin in Stage 4+.',
   },
 ];
 
 export default function DashboardPage({ healthState }) {
-  const [appSummary, setAppSummary] = useState({
+  const [summary, setSummary] = useState({
     loading: true,
-    count: null,
+    appCount: null,
+    runningContainers: null,
     error: null,
   });
 
   useEffect(() => {
     const controller = new AbortController();
     listApplications(controller.signal)
-      .then((data) => {
-        setAppSummary({
+      .then(async (data) => {
+        const apps = Array.isArray(data?.items) ? data.items : [];
+        const depLists = await Promise.all(
+          apps.map((app) => listApplicationDeployments(app.id, controller.signal))
+        );
+        const runningCount = depLists
+          .flatMap((d) => (Array.isArray(d?.items) ? d.items : []))
+          .filter((d) => d.deployment_status === 'RUNNING').length;
+
+        setSummary({
           loading: false,
-          count: typeof data?.total === 'number' ? data.total : (data?.items?.length ?? 0),
+          appCount: typeof data?.total === 'number' ? data.total : apps.length,
+          runningContainers: runningCount,
           error: null,
         });
       })
       .catch((err) => {
         if (err.name === 'AbortError') return;
-        setAppSummary({
+        setSummary({
           loading: false,
-          count: null,
+          appCount: null,
+          runningContainers: null,
           error: err.message || 'Database unavailable',
         });
       });
@@ -110,12 +114,12 @@ export default function DashboardPage({ healthState }) {
         <StatCard
           icon={Boxes}
           label="Registered Apps"
-          value={appSummary.loading ? '...' : appSummary.count !== null ? String(appSummary.count) : '—'}
-          caption={appSummary.error ? appSummary.error : 'Cloned GitHub repositories ready'}
+          value={summary.loading ? '...' : summary.appCount !== null ? String(summary.appCount) : '—'}
+          caption={summary.error ? summary.error : 'Cloned GitHub repositories ready'}
           badge={
             <StatusBadge
-              variant={appSummary.error ? 'offline' : 'accent'}
-              label={appSummary.error ? 'DB Error' : 'Stage 1'}
+              variant={summary.error ? 'offline' : 'accent'}
+              label={summary.error ? 'DB Error' : 'Stage 1'}
               showDot={false}
             />
           }
@@ -124,16 +128,34 @@ export default function DashboardPage({ healthState }) {
         <StatCard
           icon={Container}
           label="Active Containers"
-          value="0"
-          caption="Runtime deployment begins in Stage 3+"
-          badge={<StatusBadge variant="neutral" label="Not Deployed" showDot={false} />}
+          value={
+            summary.loading
+              ? '...'
+              : summary.runningContainers !== null
+                ? String(summary.runningContainers)
+                : '—'
+          }
+          caption={
+            summary.error
+              ? 'Unable to query active deployments'
+              : 'Isolated RUNNING application containers'
+          }
+          badge={
+            <StatusBadge
+              variant={
+                summary.runningContainers > 0 ? 'healthy' : summary.error ? 'offline' : 'neutral'
+              }
+              label={summary.runningContainers > 0 ? 'Running' : 'Stage 3'}
+              showDot={summary.runningContainers > 0}
+            />
+          }
         />
 
         <StatCard
           icon={ShieldCheck}
           label="Security Baseline"
           value="Enforced"
-          caption="HTTPS GitHub only, isolated workspaces, no code exec"
+          caption="Non-root containers, no Docker socket, localhost-bound ports"
           badge={<StatusBadge variant="healthy" label="Verified" />}
         />
       </div>
@@ -143,8 +165,8 @@ export default function DashboardPage({ healthState }) {
         <Card className="xl:col-span-2">
           <CardHeader
             title="Platform Modules"
-            description="Current status of AutoHealCloud layers through Stage 1."
-            action={<StatusBadge variant="accent" label="Stage 1" showDot={false} />}
+            description="Current status of AutoHealCloud layers through Stage 3."
+            action={<StatusBadge variant="accent" label="Stage 3" showDot={false} />}
           />
           <CardContent className="divide-y divide-slate-800/80 p-0">
             {PLATFORM_MODULES.map((mod) => (

@@ -142,6 +142,57 @@ export async function getBuildDetails(buildId, signal) {
   );
 }
 
+export async function deployApplication(applicationId, buildId = null) {
+  return requestJson(
+    `/api/applications/${encodeURIComponent(applicationId)}/deploy`,
+    {
+      method: 'POST',
+      body: JSON.stringify(buildId ? { build_id: buildId } : {}),
+    },
+    'Application deployment failed'
+  );
+}
+
+export async function listApplicationDeployments(applicationId, signal) {
+  return requestJson(
+    `/api/applications/${encodeURIComponent(applicationId)}/deployments`,
+    { method: 'GET', signal },
+    'Failed to load deployment history'
+  );
+}
+
+export async function getDeploymentDetails(deploymentId, signal) {
+  return requestJson(
+    `/api/deployments/${encodeURIComponent(deploymentId)}`,
+    { method: 'GET', signal },
+    'Failed to load deployment details'
+  );
+}
+
+export async function stopDeployment(deploymentId) {
+  return requestJson(
+    `/api/deployments/${encodeURIComponent(deploymentId)}/stop`,
+    { method: 'POST' },
+    'Failed to stop deployment'
+  );
+}
+
+export async function restartDeployment(deploymentId) {
+  return requestJson(
+    `/api/deployments/${encodeURIComponent(deploymentId)}/restart`,
+    { method: 'POST' },
+    'Failed to restart deployment'
+  );
+}
+
+export async function deleteDeployment(deploymentId) {
+  return requestJson(
+    `/api/deployments/${encodeURIComponent(deploymentId)}`,
+    { method: 'DELETE' },
+    'Failed to delete deployment'
+  );
+}
+
 export function getConfiguredApiBaseUrl() {
   return API_BASE_URL || 'Relative (/api proxy)';
 }

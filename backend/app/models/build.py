@@ -41,6 +41,7 @@ class Build(Base):
     )
     detected_framework: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     package_manager: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    image_tag: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     build_status: Mapped[str] = mapped_column(
         String(32),
         nullable=False,

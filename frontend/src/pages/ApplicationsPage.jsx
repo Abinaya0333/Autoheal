@@ -9,10 +9,12 @@ import {
   Hammer,
   Loader2,
   RefreshCw,
+  Rocket,
   SearchCode,
   ShieldCheck,
 } from 'lucide-react';
 import ApplicationBuildPanel from '../components/ApplicationBuildPanel';
+import ApplicationDeployPanel from '../components/ApplicationDeployPanel';
 import ApplicationDetailsModal from '../components/ApplicationDetailsModal';
 import { Card, CardContent, CardHeader } from '../components/Card';
 import EmptyState from '../components/EmptyState';
@@ -20,12 +22,18 @@ import StatusBadge from '../components/StatusBadge';
 import {
   buildApplication,
   cloneRepository,
+  deleteDeployment,
+  deployApplication,
   getApplicationDetails,
   getBuildDetails,
+  getDeploymentDetails,
   inspectApplication,
   listApplicationBuilds,
+  listApplicationDeployments,
   listApplications,
   registerApplication,
+  restartDeployment,
+  stopDeployment,
   validateRepository,
 } from '../services/api';
 
@@ -68,6 +76,15 @@ export default function ApplicationsPage() {
   const [loadingBuilds, setLoadingBuilds] = useState(false);
   const [buildsError, setBuildsError] = useState(null);
 
+  // Stage 3: Deployment state
+  const [deployments, setDeployments] = useState([]);
+  const [selectedDeployment, setSelectedDeployment] = useState(null);
+  const [loadingDeployments, setLoadingDeployments] = useState(false);
+  const [deploymentsError, setDeploymentsError] = useState(null);
+  const [deploying, setDeploying] = useState(false);
+  const [deployError, setDeployError] = useState(null);
+  const [actionInFlightId, setActionInFlightId] = useState(null);
+
   const loadBuilds = useCallback(async (applicationId, signal) => {
     if (!applicationId) return;
     setLoadingBuilds(true);
@@ -83,6 +100,28 @@ export default function ApplicationsPage() {
     }
   }, []);
 
+  const loadDeployments = useCallback(async (applicationId, signal) => {
+    if (!applicationId) return;
+    setLoadingDeployments(true);
+    setDeploymentsError(null);
+    try {
+      const data = await listApplicationDeployments(applicationId, signal);
+      const items = Array.isArray(data?.items) ? data.items : [];
+      setDeployments(items);
+      setSelectedDeployment((prev) => {
+        if (prev && items.some((d) => d.deployment_id === prev.deployment_id)) {
+          return items.find((d) => d.deployment_id === prev.deployment_id) || items[0] || null;
+        }
+        return items[0] || null;
+      });
+    } catch (err) {
+      if (err.name === 'AbortError') return;
+      setDeploymentsError(err.message || 'Unable to load deployment history.');
+    } finally {
+      setLoadingDeployments(false);
+    }
+  }, []);
+
   const selectAppForBuild = useCallback(
     (app) => {
       setActiveBuildApp(app);
@@ -91,11 +130,15 @@ export default function ApplicationsPage() {
       setBuildError(null);
       setLatestBuild(null);
       setBuilds([]);
+      setDeployError(null);
+      setDeployments([]);
+      setSelectedDeployment(null);
       if (app?.id) {
         loadBuilds(app.id);
+        loadDeployments(app.id);
       }
     },
-    [loadBuilds]
+    [loadBuilds, loadDeployments]
   );
 
   const loadApplications = useCallback(async (signal) => {
@@ -129,8 +172,9 @@ export default function ApplicationsPage() {
     if (!activeBuildApp?.id) return;
     const controller = new AbortController();
     loadBuilds(activeBuildApp.id, controller.signal);
+    loadDeployments(activeBuildApp.id, controller.signal);
     return () => controller.abort();
-  }, [activeBuildApp?.id, loadBuilds]);
+  }, [activeBuildApp?.id, loadBuilds, loadDeployments]);
 
   async function handleValidate(event) {
     event.preventDefault();
@@ -304,6 +348,131 @@ export default function ApplicationsPage() {
       setLatestBuild(data);
     } catch (err) {
       setBuildError(err.message || 'Unable to fetch build details.');
+    }
+  }
+
+  async function handleDeploy(applicationId, buildId = null) {
+    const target = applications.find((item) => item.id === applicationId);
+    if (target && activeBuildApp?.id !== target.id) {
+      selectAppForBuild(target);
+    }
+    setDeploying(true);
+    setDeployError(null);
+
+    try {
+      const result = await deployApplication(applicationId, buildId);
+      setSelectedDeployment(result);
+      await loadDeployments(applicationId);
+
+      if (result.deployment_status === 'RUNNING') {
+        setNotification({
+          type: 'success',
+          title: 'Application Deployed',
+          message: `Container is RUNNING on port ${result.assigned_port}.`,
+        });
+      } else {
+        setNotification({
+          type: 'error',
+          title: 'Deployment Failed',
+          message: result.deployment_error_summary || 'Container failed to start.',
+        });
+      }
+    } catch (err) {
+      setDeployError(err.message || 'Deployment request failed.');
+      setNotification({
+        type: 'error',
+        title: 'Deployment Rejected',
+        message: err.message,
+      });
+    } finally {
+      setDeploying(false);
+    }
+  }
+
+  async function handleStopDeployment(deploymentId) {
+    if (!activeBuildApp?.id) return;
+    setActionInFlightId(deploymentId);
+    setDeployError(null);
+    try {
+      const updated = await stopDeployment(deploymentId);
+      setSelectedDeployment(updated);
+      await loadDeployments(activeBuildApp.id);
+      setNotification({
+        type: 'success',
+        title: 'Deployment Stopped',
+        message: `Container for ${deploymentId.slice(0, 8)} is now STOPPED.`,
+      });
+    } catch (err) {
+      setDeployError(err.message);
+      setNotification({
+        type: 'error',
+        title: 'Stop Failed',
+        message: err.message,
+      });
+    } finally {
+      setActionInFlightId(null);
+    }
+  }
+
+  async function handleRestartDeployment(deploymentId) {
+    if (!activeBuildApp?.id) return;
+    setActionInFlightId(deploymentId);
+    setDeployError(null);
+    try {
+      const updated = await restartDeployment(deploymentId);
+      setSelectedDeployment(updated);
+      await loadDeployments(activeBuildApp.id);
+      setNotification({
+        type: updated.deployment_status === 'RUNNING' ? 'success' : 'error',
+        title: updated.deployment_status === 'RUNNING' ? 'Deployment Restarted' : 'Restart Failed',
+        message:
+          updated.deployment_status === 'RUNNING'
+            ? `Deployment is RUNNING on port ${updated.assigned_port}.`
+            : updated.deployment_error_summary || 'Container failed to restart.',
+      });
+    } catch (err) {
+      setDeployError(err.message);
+      setNotification({
+        type: 'error',
+        title: 'Restart Failed',
+        message: err.message,
+      });
+    } finally {
+      setActionInFlightId(null);
+    }
+  }
+
+  async function handleDeleteDeployment(deploymentId) {
+    if (!activeBuildApp?.id) return;
+    setActionInFlightId(deploymentId);
+    setDeployError(null);
+    try {
+      await deleteDeployment(deploymentId);
+      setSelectedDeployment(null);
+      await loadDeployments(activeBuildApp.id);
+      setNotification({
+        type: 'success',
+        title: 'Deployment Removed',
+        message: `Container and deployment record ${deploymentId.slice(0, 8)} removed.`,
+      });
+    } catch (err) {
+      setDeployError(err.message);
+      setNotification({
+        type: 'error',
+        title: 'Removal Failed',
+        message: err.message,
+      });
+    } finally {
+      setActionInFlightId(null);
+    }
+  }
+
+  async function handleSelectDeployment(deploymentId) {
+    try {
+      const data = await getDeploymentDetails(deploymentId);
+      setSelectedDeployment(data);
+    } catch (err) {
+      setDeployError(err.message || 'Unable to fetch deployment details.');
     }
   }
 
@@ -481,7 +650,7 @@ export default function ApplicationsPage() {
       <Card>
         <CardHeader
           title="Registered Applications"
-          description="Select an application to inspect its project manifests, run an isolated build, or view build history."
+          description="Select an application to inspect manifests, build inside Docker, or deploy a running container."
           action={
             <button
               type="button"
@@ -567,7 +736,7 @@ export default function ApplicationsPage() {
                             <button
                               type="button"
                               onClick={() => handleInspect(app.id)}
-                              disabled={inspecting || building}
+                              disabled={inspecting || building || deploying}
                               className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-surface-950 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-indigo-500/50 hover:text-indigo-300 disabled:opacity-50"
                             >
                               <SearchCode className="h-3.5 w-3.5" />
@@ -577,11 +746,21 @@ export default function ApplicationsPage() {
                             <button
                               type="button"
                               onClick={() => handleBuild(app.id)}
-                              disabled={inspecting || building}
+                              disabled={inspecting || building || deploying}
                               className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2.5 py-1.5 text-xs font-medium text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-50"
                             >
                               <Hammer className="h-3.5 w-3.5" />
                               <span>Build</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleDeploy(app.id)}
+                              disabled={inspecting || building || deploying}
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+                            >
+                              <Rocket className="h-3.5 w-3.5" />
+                              <span>Deploy</span>
                             </button>
 
                             <button
@@ -612,7 +791,7 @@ export default function ApplicationsPage() {
         inspectError={inspectError}
         building={building}
         buildError={buildError}
-        latestBuild={latestBuild}
+        latestBuild={latestBuild || builds[0] || null}
         builds={builds}
         loadingBuilds={loadingBuilds}
         buildsError={buildsError}
@@ -620,6 +799,25 @@ export default function ApplicationsPage() {
         onBuild={handleBuild}
         onRefreshBuilds={loadBuilds}
         onSelectBuild={handleSelectBuild}
+      />
+
+      {/* Stage 3: Deployment & Runtime Management Panel */}
+      <ApplicationDeployPanel
+        application={activeBuildApp}
+        latestBuild={latestBuild || builds[0] || null}
+        deployments={deployments}
+        selectedDeployment={selectedDeployment}
+        loadingDeployments={loadingDeployments}
+        deploymentsError={deploymentsError}
+        deploying={deploying}
+        actionInFlightId={actionInFlightId}
+        deployError={deployError}
+        onDeploy={handleDeploy}
+        onStop={handleStopDeployment}
+        onRestart={handleRestartDeployment}
+        onDelete={handleDeleteDeployment}
+        onRefreshDeployments={loadDeployments}
+        onSelectDeployment={handleSelectDeployment}
       />
 
       {detailsOpen && (
