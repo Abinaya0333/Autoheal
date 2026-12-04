@@ -324,3 +324,189 @@ test('self-healing policy cooldown/retry limits, incident intelligence, and safe
     await srv.close();
   }
 });
+
+test('AI Auto-Fix detects EACCES /app/node_modules failure, validates on isolated Git branch, requires approval, and records incident history', async () => {
+  const srv = await startTestServer({
+    settings: { monitoringApiToken: 'autofix-secret', geminiApiKey: '' },
+  });
+  const authHeaders = { 'X-Monitoring-Token': 'autofix-secret' };
+
+  try {
+    // 1. Auth guard on /api/auto-fix/*
+    const unauth = await reqJson(srv.baseUrl, '/api/auto-fix/sessions');
+    assert.equal(unauth.status, 401);
+
+    const apps = await reqJson(srv.baseUrl, '/api/applications');
+    const appId = apps.json.items[0].id;
+    const originalWorkspaceDockerfile = srv.store.workspaces.get(appId).get('Dockerfile');
+
+    // 2. Simulate primary test case: EACCES: permission denied, mkdir '/app/node_modules'
+    const sim = await reqJson(srv.baseUrl, `/api/applications/${appId}/simulate-build-failure`, {
+      method: 'POST',
+      body: { scenario: 'EACCES_NODE_MODULES' },
+    });
+    assert.equal(sim.status, 201);
+    assert.equal(sim.json.build.build_status, 'FAILED');
+    assert.ok(
+      sim.json.build.build_logs.some((l) => l.includes("EACCES: permission denied, mkdir '/app/node_modules'"))
+    );
+    assert.ok(
+      sim.json.build.build_logs.some((l) => l.includes('npm ci --ignore-scripts --no-audit --no-fund'))
+    );
+    const failedBuildId = sim.json.build.build_id;
+    const linkedIncidentId = sim.json.incident.incident_id;
+
+    // 3. Analyze failure in isolated temp Git branch (must NOT modify active workspace before approval)
+    const analyze = await reqJson(srv.baseUrl, '/api/auto-fix/analyze', {
+      method: 'POST',
+      headers: authHeaders,
+      body: { build_id: failedBuildId, incident_id: linkedIncidentId },
+    });
+    assert.equal(analyze.status, 201);
+    const session = analyze.json.session;
+
+    assert.equal(session.status, 'AWAITING_APPROVAL');
+    assert.equal(session.error_category, 'PERMISSION_ERROR');
+    assert.ok(session.failure_stage.includes('Step 5/6'));
+    assert.ok(session.error_message.includes('EACCES'));
+    assert.ok(session.root_cause.includes('USER 1000:1000'));
+    assert.ok(session.affected_files.includes('Dockerfile'));
+    assert.ok(session.recommended_fix.length > 10);
+    assert.ok(session.confidence_score >= 0.9);
+    assert.equal(session.git_branch_verified, true);
+    assert.ok(session.isolated_branch.startsWith('autofix/'));
+    assert.equal(session.validation_summary.all_passed, true);
+    assert.equal(session.user_approved, false);
+
+    // Proposed Dockerfile patch fixes ownership BEFORE switching to non-root USER 1000:1000
+    const dfPatch = session.patches.find((p) => p.file_path === 'Dockerfile');
+    assert.ok(dfPatch, 'Expected Dockerfile patch');
+    assert.ok(Array.isArray(dfPatch.diff_lines) && dfPatch.diff_lines.length > 0);
+    assert.ok(dfPatch.patched_content.includes('mkdir -p /app /app/node_modules'));
+    assert.ok(dfPatch.patched_content.includes('chown -R 1000:1000 /app'));
+    assert.ok(dfPatch.patched_content.includes('USER 1000:1000'));
+    assert.ok(
+      dfPatch.patched_content.indexOf('chown -R 1000:1000 /app') <
+        dfPatch.patched_content.indexOf('USER 1000:1000')
+    );
+
+    // Main workspace MUST remain untouched prior to user approval
+    assert.equal(srv.store.workspaces.get(appId).get('Dockerfile'), originalWorkspaceDockerfile);
+
+    // Incident repair history records awaiting-approval attempt
+    assert.ok(Array.isArray(analyze.json.incident.repair_attempts));
+    assert.equal(analyze.json.incident.repair_attempts.length, 1);
+    assert.equal(analyze.json.incident.repair_attempts[0].session_id, session.session_id);
+
+    // 4. Approve patch -> merges into workspace, triggers clean rebuild, resolves incident
+    const approve = await reqJson(srv.baseUrl, `/api/auto-fix/sessions/${session.session_id}/approve`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: { trigger_rebuild: true },
+    });
+    assert.equal(approve.status, 200);
+    assert.equal(approve.json.session.status, 'APPROVED_APPLIED');
+    assert.equal(approve.json.session.user_approved, true);
+    assert.ok(approve.json.rebuild);
+    assert.equal(approve.json.rebuild.build_status, 'SUCCESS');
+    assert.equal(srv.store.workspaces.get(appId).get('Dockerfile'), dfPatch.patched_content);
+    assert.equal(approve.json.incident.status, 'RESOLVED');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('AI Auto-Fix discards patches on failed security/validation checks, supports rejection, and blocks traversal paths', async () => {
+  const srv = await startTestServer({
+    settings: { monitoringApiToken: 'autofix-sec', geminiApiKey: '' },
+  });
+  const authHeaders = { 'X-Monitoring-Token': 'autofix-sec' };
+
+  try {
+    const apps = await reqJson(srv.baseUrl, '/api/applications');
+    const appId = apps.json.items[0].id;
+    const originalPkg = srv.store.workspaces.get(appId).get('package.json');
+
+    // 1. Insecure USER root patch must fail validation & be discarded without modifying workspace
+    const badRoot = await reqJson(srv.baseUrl, '/api/auto-fix/analyze', {
+      method: 'POST',
+      headers: authHeaders,
+      body: {
+        application_id: appId,
+        scenario: 'EACCES_NODE_MODULES',
+        custom_patches: [
+          {
+            file_path: 'Dockerfile',
+            patched_content: 'FROM node:20-alpine\nWORKDIR /app\nUSER root\nRUN npm ci\nCMD ["npm","start"]',
+          },
+        ],
+      },
+    });
+    assert.equal(badRoot.status, 201);
+    assert.equal(badRoot.json.session.status, 'VALIDATION_FAILED');
+    assert.equal(badRoot.json.session.validation_summary.all_passed, false);
+    assert.ok(badRoot.json.session.discarded_reason);
+
+    // Approving a failed validation session must be blocked with 409
+    const blockedApprove = await reqJson(
+      srv.baseUrl,
+      `/api/auto-fix/sessions/${badRoot.json.session.session_id}/approve`,
+      { method: 'POST', headers: authHeaders, body: {} }
+    );
+    assert.equal(blockedApprove.status, 409);
+
+    // 2. Simulated validation failure also discards patch
+    const simFail = await reqJson(srv.baseUrl, '/api/auto-fix/analyze', {
+      method: 'POST',
+      headers: authHeaders,
+      body: {
+        application_id: appId,
+        scenario: 'EACCES_NODE_MODULES',
+        simulate_validation_failure: true,
+      },
+    });
+    assert.equal(simFail.status, 201);
+    assert.equal(simFail.json.session.status, 'VALIDATION_FAILED');
+
+    // 3. Operator rejection preserves source and updates incident repair history
+    const validPending = await reqJson(srv.baseUrl, '/api/auto-fix/analyze', {
+      method: 'POST',
+      headers: authHeaders,
+      body: {
+        application_id: appId,
+        scenario: 'NPM_DEPENDENCY_ERROR',
+      },
+    });
+    assert.equal(validPending.status, 201);
+    assert.equal(validPending.json.session.status, 'AWAITING_APPROVAL');
+
+    const rejectRes = await reqJson(
+      srv.baseUrl,
+      `/api/auto-fix/sessions/${validPending.json.session.session_id}/reject`,
+      {
+        method: 'POST',
+        headers: authHeaders,
+        body: { reason: 'Operator chose manual dependency lockfile bump.' },
+      }
+    );
+    assert.equal(rejectRes.status, 200);
+    assert.equal(rejectRes.json.session.status, 'REJECTED');
+    assert.equal(srv.store.workspaces.get(appId).get('package.json'), originalPkg);
+
+    // 4. Path traversal & unauthorized file targets rejected with 400
+    for (const unsafePath of ['../etc/passwd', '/etc/shadow', '.git/config', 'secrets.env']) {
+      const badPathRes = await reqJson(srv.baseUrl, '/api/auto-fix/analyze', {
+        method: 'POST',
+        headers: authHeaders,
+        body: {
+          application_id: appId,
+          scenario: 'EACCES_NODE_MODULES',
+          custom_patches: [{ file_path: unsafePath, patched_content: 'invalid' }],
+        },
+      });
+      assert.equal(badPathRes.status, 400, `Expected 400 for unsafe patch path: ${unsafePath}`);
+    }
+  } finally {
+    await srv.close();
+  }
+});

@@ -11,6 +11,7 @@ import {
   RefreshCw,
   SearchCode,
   Terminal,
+  Wrench,
   XCircle,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader } from './Card';
@@ -45,6 +46,8 @@ export default function ApplicationBuildPanel({
   onBuild,
   onRefreshBuilds,
   onSelectBuild,
+  onSimulateFailure,
+  onOpenAutoFix,
 }) {
   const [activeArtifactTab, setActiveArtifactTab] = useState('logs');
 
@@ -92,6 +95,18 @@ export default function ApplicationBuildPanel({
               )}
               <span>{building ? 'Building...' : 'Build Application'}</span>
             </button>
+
+            {onSimulateFailure && (
+              <button
+                type="button"
+                onClick={() => onSimulateFailure(application.id)}
+                disabled={inspecting || building}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+                <span>Simulate EACCES Fail</span>
+              </button>
+            )}
           </div>
         }
       />
@@ -248,7 +263,24 @@ export default function ApplicationBuildPanel({
           <div className="flex items-start gap-2.5 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs text-rose-200">
             <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
             <div className="min-w-0 flex-1">
-              <p className="font-semibold">Build Failed ({activeBuild.build_id})</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-semibold">Build Failed ({activeBuild.build_id})</p>
+                {onOpenAutoFix && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenAutoFix({
+                        application_id: application.id,
+                        build_id: activeBuild.build_id,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
+                  >
+                    <Wrench className="h-3.5 w-3.5" />
+                    <span>Diagnose & Fix with AI Auto-Fix</span>
+                  </button>
+                )}
+              </div>
               <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap rounded border border-rose-500/20 bg-surface-950/80 p-2.5 font-mono text-[11px] text-rose-200">
                 {activeBuild.build_error_summary || 'Build failed without error output.'}
               </pre>

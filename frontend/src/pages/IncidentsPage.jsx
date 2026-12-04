@@ -9,6 +9,7 @@ import {
   Search,
   ShieldAlert,
   Sparkles,
+  Wrench,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader } from '../components/Card';
 import EmptyState from '../components/EmptyState';
@@ -41,7 +42,7 @@ function formatTimestamp(isoString) {
   return Number.isNaN(date.getTime()) ? isoString : date.toLocaleString();
 }
 
-export default function IncidentsPage({ onToast }) {
+export default function IncidentsPage({ onToast, onOpenAutoFix }) {
   const [tokenInput, setTokenInput] = useState(() => getMonitoringToken());
   const [authRequired, setAuthRequired] = useState(false);
 
@@ -454,6 +455,23 @@ export default function IncidentsPage({ onToast }) {
                           : 'Analyze Root Cause'}
                     </span>
                   </button>
+
+                  {onOpenAutoFix && selectedIncident.status !== 'RESOLVED' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenAutoFix({
+                          application_id: selectedIncident.application_id,
+                          deployment_id: selectedIncident.deployment_id,
+                          incident_id: selectedIncident.incident_id,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-3 py-2 text-xs font-medium text-indigo-200 hover:bg-indigo-500/20"
+                    >
+                      <Wrench className="h-3.5 w-3.5" />
+                      <span>Run AI Auto-Fix</span>
+                    </button>
+                  )}
                 </div>
 
                 {loadingAnalysis ? (
@@ -466,7 +484,8 @@ export default function IncidentsPage({ onToast }) {
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-indigo-200">Diagnostic Report</span>
                       <span className="rounded bg-surface-900 px-2 py-0.5 font-mono text-[10px] text-slate-300">
-                        {analysis.analysis_source} • {Math.round((analysis.confidence || 0) * 100)}%
+                        {analysis.analyzer_mode || analysis.analysis_source || 'rule_engine'} •{' '}
+                        {Math.round((analysis.confidence || 0) * 100)}%
                       </span>
                     </div>
 
@@ -492,6 +511,39 @@ export default function IncidentsPage({ onToast }) {
                   <p className="rounded-lg border border-slate-800/80 bg-surface-950/50 p-3 text-slate-400">
                     Click <strong className="text-slate-200">Analyze Root Cause</strong> to evaluate metrics, container exit codes, and health probes.
                   </p>
+                )}
+
+                {selectedIncident.repair_attempts?.length > 0 && (
+                  <div className="space-y-2 rounded-lg border border-slate-800 bg-surface-950/70 p-3">
+                    <p className="font-semibold text-slate-200">
+                      AI Auto-Fix Repair Attempts ({selectedIncident.repair_attempts.length})
+                    </p>
+                    <div className="space-y-1.5">
+                      {selectedIncident.repair_attempts.map((att) => (
+                        <div
+                          key={att.attempt_id}
+                          className="rounded border border-slate-800 bg-surface-900 px-2.5 py-2 text-[11px]"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono font-semibold text-indigo-300">
+                              {att.isolated_branch}
+                            </span>
+                            <StatusBadge
+                              variant={
+                                att.status === 'APPROVED_APPLIED'
+                                  ? 'healthy'
+                                  : att.status === 'VALIDATION_FAILED'
+                                    ? 'offline'
+                                    : 'checking'
+                              }
+                              label={att.status}
+                            />
+                          </div>
+                          <p className="mt-1 text-slate-400">{att.summary}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 )}
 
                 {selectedIncident.status !== 'RESOLVED' ? (

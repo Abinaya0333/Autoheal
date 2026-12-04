@@ -1,14 +1,14 @@
-# AutoHealCloud API Reference (Stages 0–7)
+# AutoHealCloud API Reference (Stages 0–8)
 
 Base URL: `http://127.0.0.1:3000`
 
-> **Authentication & Rate Limiting:** Monitoring, Self-Healing, Incident Intelligence, and Rollback endpoints enforce `MONITORING_API_TOKEN` (`X-Monitoring-Token` or `Authorization: Bearer <token>`) via timing-safe comparison when configured, plus per-IP sliding-window rate limiting (`429`).
+> **Authentication & Rate Limiting:** Monitoring, Self-Healing, Incident Intelligence, Rollback, and AI Auto-Fix endpoints enforce `MONITORING_API_TOKEN` (`X-Monitoring-Token` or `Authorization: Bearer <token>`) via timing-safe comparison when configured, plus per-IP sliding-window rate limiting (`429`).
 
 ---
 
 ## System Health
 
-- `GET /api/health` — Returns `{ "status": "healthy", "service": "auto-heal-cloud", "version": "0.7.0" }`.
+- `GET /api/health` — Returns `{ "status": "healthy", "service": "auto-heal-cloud", "version": "0.8.0" }`.
 
 ---
 
@@ -20,6 +20,7 @@ Base URL: `http://127.0.0.1:3000`
 - `GET /api/applications` & `GET /api/applications/{applicationId}` — Lists and fetches registered applications.
 - `POST /api/applications/{applicationId}/inspect` — Statically parses `package.json`, lockfiles, `requirements.txt`, `pyproject.toml`, and generates a hardened non-root Dockerfile (`USER 1000:1000` with `/app` & `/app/node_modules` ownership prepared prior to `npm ci`).
 - `POST /api/applications/{applicationId}/build` — Produces build status (`SUCCESS | FAILED`), `image_tag`, `image_digest`, `generated_dockerfile`, and structured `build_logs`.
+- `POST /api/applications/{applicationId}/simulate-build-failure` — Generates reproducible failing build fixtures (default: `EACCES_NODE_MODULES` failing at `npm ci --ignore-scripts --no-audit --no-fund`; also supports `NPM_DEPENDENCY_ERROR` and `PYTHON_DEPENDENCY_ERROR`) and opens a linked `CRITICAL` incident.
 - `GET /api/applications/{applicationId}/builds` & `GET /api/builds/{buildId}` — Retrieves build history and build details.
 
 ---
@@ -57,8 +58,8 @@ Base URL: `http://127.0.0.1:3000`
 
 ## Incident Intelligence (Stage 6)
 
-- `GET /api/incidents?status=...&severity=...&deployment_id=...` — Lists categorized incidents (`CONTAINER_EXIT`, `CPU_SATURATION`, `MEMORY_PRESSURE`, `HTTP_FAILURE`, `AVAILABILITY`) with summary counts.
-- `GET /api/incidents/{incidentId}` — Retrieves a single incident.
+- `GET /api/incidents?status=...&severity=...&deployment_id=...` — Lists categorized incidents (including `repair_attempts` recorded by AI Auto-Fix) with summary counts.
+- `GET /api/incidents/{incidentId}` — Retrieves a single incident and its `repair_attempts` history.
 - `POST /api/incidents/{incidentId}/analyze` & `GET /api/incidents/{incidentId}/analysis` — Generates and retrieves root-cause causes and recommended corrective actions (rule-based engine with optional server-side `OPENAI_API_KEY` enrichment).
 - `POST /api/incidents/{incidentId}/resolve` — Marks an incident `RESOLVED` with operator notes.
 
@@ -71,3 +72,13 @@ Base URL: `http://127.0.0.1:3000`
 - `GET /api/rollback/events` — Lists chronological rollback audit records.
 - `POST /api/rollback/deployments/{deploymentId}/preview` — Validates rollback eligibility, depth, and `verified_healthy` policy gates.
 - `POST /api/rollback/deployments/{deploymentId}/execute` — Promotes the target version, restarts cleanly, verifies post-rollback health (`HEALTHY`), resolves open incidents, and persists a `RollbackEvent`.
+
+---
+
+## AI Auto-Fix Engine (Stage 8)
+
+- `GET /api/auto-fix/sessions` — Lists all AI Auto-Fix repair sessions, aggregate status counts (`awaiting_approval`, `applied`, `validation_failed`, `rejected`), and server-side model status (`ai_autofix_model`, `ai_provider_configured`).
+- `GET /api/auto-fix/sessions/{sessionId}` — Retrieves a full AI Auto-Fix session including captured logs, structured diagnosis, unified & before/after diffs, and isolated validation checks.
+- `POST /api/auto-fix/analyze` — Captures failing build/runtime logs (`build_id`, `incident_id`, `deployment_id`, `scenario`, or raw `build_logs`), generates a structured root-cause report (`error_category`, `error_message`, `root_cause`, `affected_files`, `recommended_fix`, `confidence_score`) via `@google/genai` (when `GEMINI_API_KEY` is configured) or the deterministic repair engine, applies minimal patches inside an ephemeral temp Git branch (`autofix/<id>`), runs security & inspection checks, automatically discards failed validations (`VALIDATION_FAILED`), records the attempt in incident `repair_attempts`, and never mutates the active workspace prior to approval.
+- `POST /api/auto-fix/sessions/{sessionId}/approve` — Enforces `AWAITING_APPROVAL` and `validation_summary.all_passed === true` (`409` otherwise), transactionally merges validated patches into the active workspace with rollback-on-error protection, optionally triggers a clean rebuild (`trigger_rebuild`), updates incident repair history, and resolves the linked incident.
+- `POST /api/auto-fix/sessions/{sessionId}/reject` — Discards the proposed patch, preserves the original workspace untouched, marks the session `REJECTED`, and records the rejection in incident `repair_attempts`.

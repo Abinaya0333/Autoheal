@@ -5,7 +5,7 @@ import test from 'node:test';
 
 const ROOT = process.cwd();
 
-test('all 11 required frontend UI sections and components exist and are wired', () => {
+test('all 12 required frontend UI sections and components exist and are wired', () => {
   const requiredFiles = [
     'frontend/src/App.jsx',
     'frontend/src/components/Sidebar.jsx',
@@ -21,6 +21,7 @@ test('all 11 required frontend UI sections and components exist and are wired', 
     'frontend/src/pages/SelfHealingPage.jsx',
     'frontend/src/pages/IncidentsPage.jsx',
     'frontend/src/pages/RollbackPage.jsx',
+    'frontend/src/pages/AiAutoFixPage.jsx',
     'frontend/src/pages/SettingsPage.jsx',
   ];
 
@@ -37,6 +38,7 @@ test('all 11 required frontend UI sections and components exist and are wired', 
     'self-healing',
     'incidents',
     'rollback',
+    'auto-fix',
     'settings',
   ]) {
     assert.ok(appSrc.includes(key), `App.jsx missing route key: ${key}`);
@@ -51,13 +53,14 @@ test('all 11 required frontend UI sections and components exist and are wired', 
     'Self-Healing',
     'Incidents',
     'Rollback',
+    'AI Auto-Fix',
     'Settings',
   ]) {
     assert.ok(sidebarSrc.includes(label), `Sidebar.jsx missing nav item: ${label}`);
   }
 });
 
-test('PostgreSQL init schemas cover all tables from 001 through 006', () => {
+test('PostgreSQL init schemas cover all tables from 001 through 007', () => {
   const initDir = path.join(ROOT, 'infrastructure/postgres/init');
   const expected = [
     '001_create_applications_table.sql',
@@ -66,6 +69,7 @@ test('PostgreSQL init schemas cover all tables from 001 through 006', () => {
     '004_create_monitoring_tables.sql',
     '005_create_self_healing_tables.sql',
     '006_create_incidents_and_rollback_tables.sql',
+    '007_create_autofix_tables.sql',
   ];
   for (const sqlFile of expected) {
     assert.ok(fs.existsSync(path.join(initDir, sqlFile)), `Missing SQL schema: ${sqlFile}`);
@@ -84,6 +88,9 @@ test('PostgreSQL init schemas cover all tables from 001 through 006', () => {
   ]) {
     assert.ok(sql006.includes(tbl), `006 SQL missing table ${tbl}`);
   }
+
+  const sql007 = fs.readFileSync(path.join(initDir, '007_create_autofix_tables.sql'), 'utf8');
+  assert.ok(sql007.includes('autofix_sessions'), '007 SQL missing autofix_sessions table');
 });
 
 test('Docker templates enforce non-root USER 1000:1000 with pre-chowned /app directory', () => {

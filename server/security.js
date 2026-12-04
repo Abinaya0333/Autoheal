@@ -30,6 +30,11 @@ export function getSettings(overrides = {}) {
     ),
     deployPortMin: Number(process.env.DEPLOY_PORT_MIN || 18000),
     deployPortMax: Number(process.env.DEPLOY_PORT_MAX || 18999),
+    aiAutofixModel: (process.env.AI_AUTOFIX_MODEL || 'gemini-4-hydrogen').trim(),
+    geminiApiKey:
+      overrides.geminiApiKey !== undefined
+        ? String(overrides.geminiApiKey).trim()
+        : (process.env.GEMINI_API_KEY || '').trim(),
   };
 }
 
@@ -125,4 +130,38 @@ export class SlidingWindowRateLimiter {
   reset() {
     this.buckets.clear();
   }
+}
+
+const ALLOWED_REPAIR_FILES = new Set([
+  'Dockerfile',
+  'package.json',
+  'requirements.txt',
+  'pyproject.toml',
+  '.dockerignore',
+  'index.js',
+  'server.js',
+  'app.py',
+]);
+
+export function validateRelativeRepairPath(rawPath) {
+  const cleaned = String(rawPath || '').trim().replace(/\\/g, '/');
+  if (
+    !cleaned ||
+    cleaned.startsWith('/') ||
+    cleaned.includes('..') ||
+    cleaned.includes('\0') ||
+    cleaned.startsWith('.git')
+  ) {
+    const err = new Error(`Unsafe repair target path rejected: '${rawPath}'.`);
+    err.status = 400;
+    throw err;
+  }
+  if (!ALLOWED_REPAIR_FILES.has(cleaned)) {
+    const err = new Error(
+      `Repair target '${cleaned}' is outside the allowlisted build/configuration files.`
+    );
+    err.status = 400;
+    throw err;
+  }
+  return cleaned;
 }

@@ -2,6 +2,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
+import {
+  buildSimulatedFailureFixture,
+  runAutoFixAnalysis,
+} from './autofix.js';
 import { analyzeIncidentWithAiOrRules } from './diagnostics.js';
 import { buildExecutionLogs, inspectWorkspaceFiles } from './inspector.js';
 import {
@@ -14,6 +18,7 @@ import {
   parseGithubUrl,
   timingSafeTokenEqual,
   validateBranchName,
+  validateRelativeRepairPath,
   validateUuid,
 } from './security.js';
 
@@ -122,6 +127,7 @@ export function createApp(options = {}) {
     analyses: new Map(), // incident_id -> IncidentAnalysis
     rollbackPolicies: new Map(), // application_id -> RollbackPolicy
     rollbackEvents: new Map(), // rollback_event_id -> RollbackEvent
+    autofixSessions: new Map(), // session_id -> AutoFixSession
   };
 
   function allocatePort() {
@@ -224,13 +230,79 @@ export function createApp(options = {}) {
 
   function serializeIncident(inc) {
     const app = store.applications.get(inc.application_id);
-    const dep = store.deployments.get(inc.deployment_id);
+    const dep = inc.deployment_id ? store.deployments.get(inc.deployment_id) : null;
     return {
       ...inc,
-      application_name: app?.application_name || inc.application_id,
+      application_name: app?.application_name || inc.application_id || 'Unknown',
       container_name: dep?.container_name || null,
       has_analysis: store.analyses.has(inc.incident_id),
+      repair_attempts: Array.isArray(inc.repair_attempts) ? inc.repair_attempts : [],
     };
+  }
+
+  function recordRepairAttemptOnIncident({ session, summaryNote }) {
+    const ts = nowIso();
+    let inc = session.incident_id ? store.incidents.get(session.incident_id) : null;
+    if (!inc && session.application_id) {
+      inc = [...store.incidents.values()].find(
+        (i) =>
+          i.application_id === session.application_id &&
+          i.status !== 'RESOLVED' &&
+          i.category === session.error_category
+      );
+    }
+    if (!inc) {
+      const targetDep = session.deployment_id
+        ? store.deployments.get(session.deployment_id)
+        : [...store.deployments.values()].find((d) => d.application_id === session.application_id) ||
+          null;
+      inc = {
+        incident_id: makeUuid(),
+        application_id: session.application_id || targetDep?.application_id || null,
+        deployment_id: session.deployment_id || targetDep?.deployment_id || null,
+        title: `${session.error_category}: ${String(session.error_message || '').slice(0, 110)}`,
+        category: session.error_category,
+        severity: 'CRITICAL',
+        status: session.status === 'APPROVED_APPLIED' ? 'RESOLVED' : 'ANALYZING',
+        summary: session.root_cause,
+        resolution_notes:
+          session.status === 'APPROVED_APPLIED' ? summaryNote || 'Fixed via AI Auto-Fix.' : null,
+        detected_at: ts,
+        resolved_at: session.status === 'APPROVED_APPLIED' ? ts : null,
+        updated_at: ts,
+        repair_attempts: [],
+      };
+      store.incidents.set(inc.incident_id, inc);
+    }
+
+    if (!Array.isArray(inc.repair_attempts)) inc.repair_attempts = [];
+    const attempt = {
+      attempt_id: makeUuid(),
+      session_id: session.session_id,
+      status: session.status,
+      analyzer_mode: session.analyzer_mode,
+      isolated_branch: session.isolated_branch,
+      error_category: session.error_category,
+      failure_stage: session.failure_stage,
+      confidence_score: session.confidence_score,
+      validation_passed: Boolean(session.validation_summary?.all_passed),
+      user_approved: Boolean(session.user_approved),
+      summary: summaryNote || session.recommended_fix,
+      recorded_at: ts,
+    };
+    inc.repair_attempts.push(attempt);
+    inc.updated_at = ts;
+    if (session.status === 'APPROVED_APPLIED') {
+      inc.status = 'RESOLVED';
+      inc.resolved_at = ts;
+      inc.resolution_notes =
+        summaryNote ||
+        `Verified AI Auto-Fix patch applied on branch ${session.isolated_branch} and rebuilt cleanly.`;
+    } else if (inc.status === 'OPEN') {
+      inc.status = 'ANALYZING';
+    }
+    session.incident_id = inc.incident_id;
+    return inc;
   }
 
   function createOrUpdateIncident(deployment, metric, healthCheck) {
@@ -695,7 +767,7 @@ export function createApp(options = {}) {
 
   // Health
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'healthy', service: 'auto-heal-cloud', version: '0.7.0' });
+    res.json({ status: 'healthy', service: 'auto-heal-cloud', version: '0.8.0' });
   });
 
   // Applications
@@ -891,6 +963,67 @@ export function createApp(options = {}) {
       const build = store.builds.get(buildId);
       if (!build) return res.status(404).json({ detail: 'Build not found.' });
       return res.json(build);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.post('/api/applications/:applicationId/simulate-build-failure', (req, res, next) => {
+    try {
+      const appId = validateUuid(req.params.applicationId, 'application_id');
+      const appRecord = store.applications.get(appId);
+      if (!appRecord) return res.status(404).json({ detail: 'Application not found.' });
+
+      const scenario = req.body?.scenario || 'EACCES_NODE_MODULES';
+      const fixture = buildSimulatedFailureFixture(scenario, appRecord);
+      const buildId = makeUuid();
+      const startedAt = nowIso();
+      const completedAt = nowIso();
+
+      const buildRecord = {
+        build_id: buildId,
+        application_id: appId,
+        detected_framework: scenario === 'PYTHON_DEPENDENCY_ERROR' ? 'python' : 'nodejs',
+        package_manager: scenario === 'PYTHON_DEPENDENCY_ERROR' ? 'pip' : 'npm',
+        build_status: 'FAILED',
+        image_tag: null,
+        image_digest: null,
+        generated_dockerfile: fixture.files.Dockerfile || null,
+        build_logs: fixture.logs,
+        build_started_at: startedAt,
+        build_completed_at: completedAt,
+        build_error_summary: fixture.errorSummary,
+        created_at: startedAt,
+        _fixture_files: fixture.files,
+      };
+      store.builds.set(buildId, buildRecord);
+
+      const dep = [...store.deployments.values()].find((d) => d.application_id === appId) || null;
+      const inc = {
+        incident_id: makeUuid(),
+        application_id: appId,
+        deployment_id: dep?.deployment_id || null,
+        title: `Build Failure (${fixture.scenario}): ${fixture.errorSummary.slice(0, 90)}`,
+        category:
+          fixture.scenario === 'EACCES_NODE_MODULES'
+            ? 'PERMISSION_ERROR'
+            : fixture.scenario,
+        severity: 'CRITICAL',
+        status: 'OPEN',
+        summary: fixture.errorSummary,
+        resolution_notes: null,
+        detected_at: completedAt,
+        resolved_at: null,
+        updated_at: completedAt,
+        repair_attempts: [],
+      };
+      store.incidents.set(inc.incident_id, inc);
+
+      const { _fixture_files, ...cleanBuild } = buildRecord;
+      return res.status(201).json({
+        build: cleanBuild,
+        incident: serializeIncident(inc),
+      });
     } catch (err) {
       return next(err);
     }
@@ -1811,6 +1944,258 @@ code{font-family:monospace;color:#a5b4fc}</style></head>
       };
       store.rollbackEvents.set(rbEvent.rollback_id, rbEvent);
       return res.status(201).json(rbEvent);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // Stage 8: AI Auto-Fix Engine
+  app.get('/api/auto-fix/sessions', requireMonitoringAuth, (_req, res) => {
+    const items = [...store.autofixSessions.values()].sort(
+      (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)
+    );
+    const summary = {
+      total: items.length,
+      awaiting_approval: items.filter((s) => s.status === 'AWAITING_APPROVAL').length,
+      applied: items.filter((s) => s.status === 'APPROVED_APPLIED').length,
+      validation_failed: items.filter((s) => s.status === 'VALIDATION_FAILED').length,
+      rejected: items.filter((s) => s.status === 'REJECTED').length,
+    };
+    return res.json({
+      items,
+      total: items.length,
+      summary,
+      config: {
+        ai_autofix_model: settings.aiAutofixModel,
+        ai_provider_configured: Boolean(settings.geminiApiKey),
+      },
+    });
+  });
+
+  app.get('/api/auto-fix/sessions/:sessionId', requireMonitoringAuth, (req, res, next) => {
+    try {
+      const sessionId = validateUuid(req.params.sessionId, 'session_id');
+      const session = store.autofixSessions.get(sessionId);
+      if (!session) return res.status(404).json({ detail: 'AI Auto-Fix session not found.' });
+      return res.json(session);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.post('/api/auto-fix/analyze', requireMonitoringAuth, async (req, res, next) => {
+    try {
+      const body = req.body || {};
+      const appId = body.application_id ? validateUuid(body.application_id, 'application_id') : null;
+      const buildId = body.build_id ? validateUuid(body.build_id, 'build_id') : null;
+      const deploymentId = body.deployment_id
+        ? validateUuid(body.deployment_id, 'deployment_id')
+        : null;
+      const incidentId = body.incident_id ? validateUuid(body.incident_id, 'incident_id') : null;
+
+      const build = buildId ? store.builds.get(buildId) || null : null;
+      if (buildId && !build) return res.status(404).json({ detail: 'Build not found.' });
+
+      const incident = incidentId ? store.incidents.get(incidentId) || null : null;
+      if (incidentId && !incident) return res.status(404).json({ detail: 'Incident not found.' });
+
+      const deployment = deploymentId
+        ? store.deployments.get(deploymentId) || null
+        : incident?.deployment_id
+          ? store.deployments.get(incident.deployment_id) || null
+          : null;
+      if (deploymentId && !deployment) {
+        return res.status(404).json({ detail: 'Deployment not found.' });
+      }
+
+      const resolvedAppId =
+        appId || build?.application_id || deployment?.application_id || incident?.application_id || null;
+      const application = resolvedAppId ? store.applications.get(resolvedAppId) || null : null;
+      if (appId && !application) {
+        return res.status(404).json({ detail: 'Application not found.' });
+      }
+
+      // Assemble workspace snapshot (read-only clone; never mutates store.workspaces during analysis)
+      const baseFiles = new Map(
+        resolvedAppId && store.workspaces.has(resolvedAppId)
+          ? store.workspaces.get(resolvedAppId)
+          : [['package.json', JSON.stringify({ name: 'sample-app', version: '1.0.0', scripts: { start: 'node index.js' }, dependencies: { express: '^4.21.2' } })]]
+      );
+
+      if (build?._fixture_files) {
+        for (const [k, v] of Object.entries(build._fixture_files)) {
+          baseFiles.set(k, v);
+        }
+      }
+
+      let buildLogs = body.build_logs || build?.build_logs || [];
+      let errorSummary = body.error_summary || build?.build_error_summary || incident?.summary || '';
+
+      if (body.scenario) {
+        const fixture = buildSimulatedFailureFixture(body.scenario, application || {});
+        for (const [k, v] of Object.entries(fixture.files)) {
+          baseFiles.set(k, v);
+        }
+        buildLogs = fixture.logs;
+        errorSummary = fixture.errorSummary;
+      }
+
+      if (body.dockerfile_content) {
+        baseFiles.set('Dockerfile', String(body.dockerfile_content));
+      }
+
+      const runtimeLogs = deployment?._logs || [];
+
+      const session = await runAutoFixAnalysis({
+        settings,
+        application,
+        build,
+        deployment,
+        incident,
+        filesMap: baseFiles,
+        buildLogs,
+        runtimeLogs,
+        errorSummary,
+        customPatches: Array.isArray(body.custom_patches) ? body.custom_patches : null,
+        simulateValidationFailure: Boolean(body.simulate_validation_failure),
+      });
+
+      store.autofixSessions.set(session.session_id, session);
+      const linkedIncident = recordRepairAttemptOnIncident({
+        session,
+        summaryNote: session.validation_summary.all_passed
+          ? `Patch prepared & validated on isolated branch ${session.isolated_branch}; awaiting operator approval.`
+          : `Patch discarded: ${session.discarded_reason}`,
+      });
+
+      return res.status(201).json({
+        session,
+        incident: serializeIncident(linkedIncident),
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.post('/api/auto-fix/sessions/:sessionId/approve', requireMonitoringAuth, (req, res, next) => {
+    try {
+      const sessionId = validateUuid(req.params.sessionId, 'session_id');
+      const session = store.autofixSessions.get(sessionId);
+      if (!session) return res.status(404).json({ detail: 'AI Auto-Fix session not found.' });
+
+      if (session.status !== 'AWAITING_APPROVAL' || !session.validation_summary?.all_passed) {
+        return res.status(409).json({
+          detail:
+            'Only sessions with passing isolated validation and AWAITING_APPROVAL status can be merged.',
+        });
+      }
+
+      const triggerRebuild = req.body?.trigger_rebuild !== false;
+      const appId = session.application_id;
+      const appRecord = appId ? store.applications.get(appId) || null : null;
+
+      // Apply validated patches transactionally to workspace snapshot (roll back on any error)
+      let workspaceSnapshot = null;
+      if (appId && store.workspaces.has(appId)) {
+        const ws = store.workspaces.get(appId);
+        workspaceSnapshot = new Map(ws);
+        try {
+          for (const patch of session.patches) {
+            const safePath = validateRelativeRepairPath(patch.file_path);
+            ws.set(safePath, String(patch.patched_content));
+          }
+          const postMergeInspection = inspectWorkspaceFiles(appId, ws);
+          if (!postMergeInspection.supported) {
+            throw new Error(
+              `Post-merge inspection failed: ${postMergeInspection.errors.join('; ')}`
+            );
+          }
+        } catch (mergeErr) {
+          store.workspaces.set(appId, workspaceSnapshot);
+          return res.status(409).json({ detail: mergeErr.message });
+        }
+      }
+
+      const ts = nowIso();
+      session.user_approved = true;
+      session.approved_at = ts;
+      session.applied_at = ts;
+      session.updated_at = ts;
+      session.status = 'APPROVED_APPLIED';
+
+      let rebuild = null;
+      if (triggerRebuild && appRecord && store.workspaces.has(appId)) {
+        const wsFiles = store.workspaces.get(appId);
+        const inspection = inspectWorkspaceFiles(appId, wsFiles);
+        const newBuildId = makeUuid();
+        const startedAt = nowIso();
+        const execInfo = buildExecutionLogs({
+          application: appRecord,
+          buildId: newBuildId,
+          inspection,
+        });
+        const completedAt = nowIso();
+        rebuild = {
+          build_id: newBuildId,
+          application_id: appId,
+          detected_framework: inspection.detected_framework,
+          package_manager: inspection.package_manager,
+          build_status: inspection.supported ? 'SUCCESS' : 'FAILED',
+          image_tag: execInfo.imageTag,
+          image_digest: execInfo.imageDigest,
+          generated_dockerfile: wsFiles.get('Dockerfile') || inspection.generated_dockerfile,
+          build_logs: [
+            `[${startedAt}] Rebuilding after user-approved AI Auto-Fix (${session.isolated_branch})`,
+            ...execInfo.logs,
+          ],
+          build_started_at: startedAt,
+          build_completed_at: completedAt,
+          build_error_summary: inspection.supported ? null : inspection.errors.join('; '),
+          created_at: startedAt,
+        };
+        store.builds.set(newBuildId, rebuild);
+      }
+
+      const linkedIncident = recordRepairAttemptOnIncident({
+        session,
+        summaryNote: rebuild
+          ? `User approved patch from ${session.isolated_branch}; merged and rebuilt cleanly (${rebuild.build_status}).`
+          : `User approved patch from ${session.isolated_branch} and merged cleanly.`,
+      });
+
+      return res.json({
+        session,
+        rebuild,
+        incident: serializeIncident(linkedIncident),
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  app.post('/api/auto-fix/sessions/:sessionId/reject', requireMonitoringAuth, (req, res, next) => {
+    try {
+      const sessionId = validateUuid(req.params.sessionId, 'session_id');
+      const session = store.autofixSessions.get(sessionId);
+      if (!session) return res.status(404).json({ detail: 'AI Auto-Fix session not found.' });
+
+      const reason =
+        String(req.body?.reason || '').trim() || 'Operator rejected proposed patch; source preserved.';
+      const ts = nowIso();
+      session.status = 'REJECTED';
+      session.user_approved = false;
+      session.discarded_reason = reason;
+      session.updated_at = ts;
+
+      const linkedIncident = recordRepairAttemptOnIncident({
+        session,
+        summaryNote: `Patch discarded on branch ${session.isolated_branch}: ${reason}`,
+      });
+
+      return res.json({
+        session,
+        incident: serializeIncident(linkedIncident),
+      });
     } catch (err) {
       return next(err);
     }

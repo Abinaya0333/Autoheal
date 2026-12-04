@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Header from './components/Header';
 import Sidebar, { NAV_ITEMS } from './components/Sidebar';
 import ToastContainer from './components/ToastContainer';
+import AiAutoFixPage from './pages/AiAutoFixPage';
 import ApplicationsPage from './pages/ApplicationsPage';
 import DashboardPage from './pages/DashboardPage';
 import DeploymentsPage from './pages/DeploymentsPage';
@@ -19,6 +20,7 @@ const PAGE_COMPONENTS = {
   monitoring: MonitoringPage,
   'self-healing': SelfHealingPage,
   incidents: IncidentsPage,
+  'auto-fix': AiAutoFixPage,
   rollback: RollbackPage,
   settings: SettingsPage,
 };
@@ -27,6 +29,7 @@ export default function App() {
   const [activePage, setActivePage] = useState('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [toasts, setToasts] = useState([]);
+  const [autoFixContext, setAutoFixContext] = useState(null);
   const [healthState, setHealthState] = useState({
     status: 'checking',
     data: null,
@@ -46,6 +49,15 @@ export default function App() {
     },
     [dismissToast]
   );
+
+  const openAutoFix = useCallback((contextPayload) => {
+    setAutoFixContext(contextPayload || null);
+    setActivePage('auto-fix');
+  }, []);
+
+  const clearAutoFixContext = useCallback(() => {
+    setAutoFixContext(null);
+  }, []);
 
   const checkHealth = useCallback(async (signal) => {
     setHealthState((prev) => ({
@@ -100,7 +112,13 @@ export default function App() {
         />
 
         <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6">
-          <ActivePageComponent healthState={healthState} onToast={pushToast} />
+          <ActivePageComponent
+            healthState={healthState}
+            onToast={pushToast}
+            onOpenAutoFix={openAutoFix}
+            autoFixContext={autoFixContext}
+            onClearAutoFixContext={clearAutoFixContext}
+          />
         </main>
       </div>
 

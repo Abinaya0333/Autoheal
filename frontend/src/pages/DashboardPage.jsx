@@ -22,9 +22,9 @@ const PLATFORM_MODULES = [
   {
     name: 'Frontend Control Plane',
     stack: 'React + Vite + Tailwind CSS',
-    status: 'Stage 7 Active',
+    status: 'Stage 8 Active',
     variant: 'healthy',
-    notes: 'All 11 control-plane sections: applications, builds, deployments, monitoring, self-healing, incidents, and rollback.',
+    notes: 'All 12 control-plane sections: applications, builds, deployments, monitoring, self-healing, incidents, rollback, and AI Auto-Fix.',
   },
   {
     name: 'Backend API & Reverse-Proxy Gateway',
@@ -48,8 +48,15 @@ const PLATFORM_MODULES = [
     notes: 'Detects sustained faults, triggers policy-bounded recovery, and produces root-cause analyses.',
   },
   {
+    name: 'AI Auto-Fix & Isolated Repair Engine',
+    stack: 'Temp Git Branch Sandbox + Security & Diff Gate',
+    status: 'Stage 8 Active',
+    variant: 'healthy',
+    notes: 'Captures failing build logs, diagnoses root causes, validates non-root patches in isolated Git branches, and requires approval before merge.',
+  },
+  {
     name: 'Safe Version Rollback & DB Schema',
-    stack: 'Version Snapshots + PostgreSQL Init DDL (001–006)',
+    stack: 'Version Snapshots + PostgreSQL Init DDL (001–007)',
     status: 'Configured',
     variant: 'neutral',
     notes: 'Tracks immutable image digests, verified-healthy gates, and relational schemas in infrastructure/postgres/init/.',
@@ -129,7 +136,7 @@ export default function DashboardPage({ healthState }) {
           value={apiStatusLabel}
           caption={
             healthState.data?.service
-              ? `Service: ${healthState.data.service} v${healthState.data.version || '0.7.0'}`
+              ? `Service: ${healthState.data.service} v${healthState.data.version || '0.8.0'}`
               : healthState.error || 'Probing GET /api/health'
           }
           badge={<StatusBadge variant={apiBadgeVariant} label={apiStatusLabel} />}
@@ -221,8 +228,8 @@ export default function DashboardPage({ healthState }) {
         <Card className="xl:col-span-2">
           <CardHeader
             title="Platform Modules"
-            description="Complete AutoHealCloud control plane status through Stage 7."
-            action={<StatusBadge variant="accent" label="Stage 7" showDot={false} />}
+            description="Complete AutoHealCloud control plane status through Stage 8."
+            action={<StatusBadge variant="accent" label="Stage 8" showDot={false} />}
           />
           <CardContent className="divide-y divide-slate-800/80 p-0">
             {PLATFORM_MODULES.map((mod) => (
@@ -276,7 +283,7 @@ export default function DashboardPage({ healthState }) {
                 <span>Relational DDL</span>
                 <span className="inline-flex items-center gap-1 font-mono text-slate-300">
                   <Database className="h-3.5 w-3.5 text-slate-400" />
-                  PostgreSQL (001–006)
+                  PostgreSQL (001–007)
                 </span>
               </div>
             </div>

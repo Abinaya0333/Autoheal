@@ -1,16 +1,17 @@
 {
   "name": "autohealcloud",
   "private": true,
-  "version": "0.7.0",
+  "version": "0.8.0",
   "type": "module",
   "scripts": {
     "dev": "npm run build && node server.js",
     "build": "vite build frontend",
     "start": "node server.js",
     "test": "node --test tests/*.test.mjs",
-    "lint": "node --check server.js && node --check server/app.js && node --check server/security.js && node --check server/inspector.js && node --check server/diagnostics.js"
+    "lint": "node --check server.js && node --check server/app.js && node --check server/security.js && node --check server/inspector.js && node --check server/diagnostics.js && node --check server/autofix.js"
   },
   "dependencies": {
+    "@google/genai": "^3.7.0",
     "express": "^4.21.2",
     "lucide-react": "^0.468.0",
     "react": "^18.3.1",

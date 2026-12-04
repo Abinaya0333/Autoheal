@@ -453,6 +453,72 @@ export async function executeRollback(deploymentId, { targetVersionId = null, re
   );
 }
 
+export async function simulateApplicationBuildFailure(
+  applicationId,
+  scenario = 'EACCES_NODE_MODULES'
+) {
+  return requestJson(
+    `/api/applications/${encodeURIComponent(applicationId)}/simulate-build-failure`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ scenario }),
+    },
+    'Failed to simulate build failure'
+  );
+}
+
+export async function listAutoFixSessions(signal) {
+  return requestJson(
+    '/api/auto-fix/sessions',
+    { method: 'GET', signal, headers: monitoringHeaders() },
+    'Failed to load AI Auto-Fix sessions'
+  );
+}
+
+export async function getAutoFixSession(sessionId, signal) {
+  return requestJson(
+    `/api/auto-fix/sessions/${encodeURIComponent(sessionId)}`,
+    { method: 'GET', signal, headers: monitoringHeaders() },
+    'Failed to load AI Auto-Fix session'
+  );
+}
+
+export async function analyzeWithAutoFix(payload) {
+  return requestJson(
+    '/api/auto-fix/analyze',
+    {
+      method: 'POST',
+      headers: monitoringHeaders(),
+      body: JSON.stringify(payload),
+    },
+    'AI Auto-Fix analysis failed'
+  );
+}
+
+export async function approveAutoFixSession(sessionId, triggerRebuild = true) {
+  return requestJson(
+    `/api/auto-fix/sessions/${encodeURIComponent(sessionId)}/approve`,
+    {
+      method: 'POST',
+      headers: monitoringHeaders(),
+      body: JSON.stringify({ trigger_rebuild: triggerRebuild }),
+    },
+    'Failed to approve AI Auto-Fix patch'
+  );
+}
+
+export async function rejectAutoFixSession(sessionId, reason = '') {
+  return requestJson(
+    `/api/auto-fix/sessions/${encodeURIComponent(sessionId)}/reject`,
+    {
+      method: 'POST',
+      headers: monitoringHeaders(),
+      body: JSON.stringify({ reason }),
+    },
+    'Failed to reject AI Auto-Fix patch'
+  );
+}
+
 export function getConfiguredApiBaseUrl() {
   return API_BASE_URL || 'Relative (/api proxy)';
 }

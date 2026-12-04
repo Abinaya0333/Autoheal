@@ -33,6 +33,7 @@ import {
   listApplications,
   registerApplication,
   restartDeployment,
+  simulateApplicationBuildFailure,
   stopDeployment,
   validateRepository,
 } from '../services/api';
@@ -43,7 +44,7 @@ function formatDate(isoString) {
   return Number.isNaN(date.getTime()) ? isoString : date.toLocaleString();
 }
 
-export default function ApplicationsPage({ onToast }) {
+export default function ApplicationsPage({ onToast, onOpenAutoFix }) {
   const [repositoryUrl, setRepositoryUrl] = useState('');
   const [branchName, setBranchName] = useState('');
   const [applicationName, setApplicationName] = useState('');
@@ -348,6 +349,25 @@ export default function ApplicationsPage({ onToast }) {
       setLatestBuild(data);
     } catch (err) {
       setBuildError(err.message || 'Unable to fetch build details.');
+    }
+  }
+
+  async function handleSimulateBuildFailure(applicationId) {
+    setBuilding(true);
+    setBuildError(null);
+    try {
+      const res = await simulateApplicationBuildFailure(applicationId, 'EACCES_NODE_MODULES');
+      if (res?.build) setLatestBuild(res.build);
+      await loadBuilds(applicationId);
+      onToast?.({
+        type: 'error',
+        title: 'Simulated Build Failure (EACCES)',
+        message: 'Build failed with EACCES: permission denied, mkdir \'/app/node_modules\'. Ready for AI Auto-Fix.',
+      });
+    } catch (err) {
+      setBuildError(err.message || 'Failed to simulate build failure.');
+    } finally {
+      setBuilding(false);
     }
   }
 
@@ -799,6 +819,8 @@ export default function ApplicationsPage({ onToast }) {
         onBuild={handleBuild}
         onRefreshBuilds={loadBuilds}
         onSelectBuild={handleSelectBuild}
+        onSimulateFailure={handleSimulateBuildFailure}
+        onOpenAutoFix={onOpenAutoFix}
       />
 
       {/* Stage 3: Deployment & Runtime Management Panel */}
