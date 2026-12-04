@@ -5,6 +5,7 @@ import ApplicationsPage from './pages/ApplicationsPage';
 import DashboardPage from './pages/DashboardPage';
 import DeploymentsPage from './pages/DeploymentsPage';
 import MonitoringPage from './pages/MonitoringPage';
+import SelfHealingPage from './pages/SelfHealingPage';
 import SettingsPage from './pages/SettingsPage';
 import { fetchHealth } from './services/api';
 
@@ -13,6 +14,7 @@ const PAGE_COMPONENTS = {
   applications: ApplicationsPage,
   deployments: DeploymentsPage,
   monitoring: MonitoringPage,
+  'self-healing': SelfHealingPage,
   settings: SettingsPage,
 };
 

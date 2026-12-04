@@ -2,8 +2,8 @@
 
 **AutoHealCloud** is a self-hosted mini-cloud hosting platform built for the **Clash of Commits** hackathon. Its goal is to build, run, isolate, monitor, and automatically roll back user repositories with AI-assisted diagnostics.
 
-> **Current Status: Stage 4 — Real-Time Monitoring & Health Intelligence Engine**
-> Stage 4 adds real Docker container telemetry collection (CPU, memory, network I/O, uptime, restarts, exit codes), HTTP health probing, threshold/confirmation-based health classification (`HEALTHY`, `WARNING`, `CRITICAL`, `UNKNOWN`), deduplicated alerts, authenticated WebSocket streaming (`/api/monitoring/ws/{deployment_id}`), bounded retention, and the live React Monitoring dashboard. Automated healing and rollback belong to Stage 5.
+> **Current Status: Stage 5 — Automated Self-Healing Engine**
+> Stage 5 adds confirmed failure detection integrated with Stage 4 monitoring/alerts, configurable per-deployment `RecoveryPolicy` rules (enabled, automatic/manual mode, retry limits, cooldowns, verification timeout), controlled recovery execution (`RESTART_CONTAINER`, `VERIFY_HEALTH`) with container ownership verification, `RecoveryEvent` audit history, and the React Self-Healing dashboard. AI-assisted diagnostics and automated deployment rollback belong to Stage 6+.
 
 ---
 
@@ -153,3 +153,6 @@ Verifies that the FastAPI control-plane service is running.
 - `GET /api/deployments/{deployment_id}/metrics` & `GET /api/deployments/{deployment_id}/health` — Authenticated metric history and live health probe.
 - `GET /api/monitoring/overview`, `GET /api/monitoring/alerts`, & `POST /api/monitoring/alerts/{alert_id}/acknowledge` — Fleet overview and alert management.
 - `WS /api/monitoring/ws/{deployment_id}` — Authenticated real-time telemetry WebSocket stream.
+- `GET /api/self-healing/policies`, `GET /api/self-healing/policies/{deployment_id}`, & `PUT /api/self-healing/policies/{deployment_id}` — Manage per-deployment recovery policies.
+- `GET /api/self-healing/events` & `GET /api/self-healing/events/{event_id}` — Inspect self-healing audit trail and summary counts.
+- `POST /api/self-healing/deployments/{deployment_id}/recover` — Trigger manual recovery subject to policy, ownership, cooldown, and retry limits.

@@ -59,6 +59,21 @@ def validate_uuid(raw_id: str, label: str) -> str:
         raise DeploymentValidationError(f"Invalid {label} format.") from exc
 
 
+def _wait_for_localhost_port(port: Optional[int], timeout_seconds: float = 3.0) -> None:
+    """Wait briefly for a newly started/restarted container to bind its localhost port."""
+    if port is None:
+        return
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(0.25)
+            try:
+                sock.connect(("127.0.0.1", port))
+                return
+            except OSError:
+                time.sleep(0.15)
+
+
 def _is_port_available_on_localhost(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -422,6 +437,7 @@ def restart_deployment(
         client.ping()
         container = client.containers.get(deployment.container_id)
         container.restart(timeout=10)
+        time.sleep(0.4)
         container.reload()
         if container.status != "running":
             err_logs = _summarize_container_logs(container)
@@ -432,6 +448,7 @@ def restart_deployment(
             db.refresh(deployment)
             sync_nginx_routes(db, settings)
             return deployment
+        _wait_for_localhost_port(deployment.assigned_port, timeout_seconds=3.0)
     except NotFound as exc:
         raise DeploymentOperationError("Associated container no longer exists on Docker host.") from exc
     except DockerException as exc:

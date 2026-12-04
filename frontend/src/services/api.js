@@ -284,6 +284,51 @@ export async function acknowledgeMonitoringAlert(alertId) {
   );
 }
 
+export async function listSelfHealingPolicies(signal) {
+  return requestJson(
+    '/api/self-healing/policies',
+    { method: 'GET', signal, headers: monitoringHeaders() },
+    'Failed to load recovery policies'
+  );
+}
+
+export async function updateSelfHealingPolicy(deploymentId, payload) {
+  return requestJson(
+    `/api/self-healing/policies/${encodeURIComponent(deploymentId)}`,
+    {
+      method: 'PUT',
+      headers: monitoringHeaders(),
+      body: JSON.stringify(payload),
+    },
+    'Failed to update recovery policy'
+  );
+}
+
+export async function listSelfHealingEvents(paramsObj = {}, signal) {
+  const params = new URLSearchParams();
+  if (paramsObj.deploymentId) params.set('deployment_id', paramsObj.deploymentId);
+  if (paramsObj.status) params.set('status', paramsObj.status);
+  if (paramsObj.limit) params.set('limit', String(paramsObj.limit));
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return requestJson(
+    `/api/self-healing/events${qs}`,
+    { method: 'GET', signal, headers: monitoringHeaders() },
+    'Failed to load recovery history'
+  );
+}
+
+export async function triggerManualRecovery(deploymentId, { action, reason }) {
+  return requestJson(
+    `/api/self-healing/deployments/${encodeURIComponent(deploymentId)}/recover`,
+    {
+      method: 'POST',
+      headers: monitoringHeaders(),
+      body: JSON.stringify({ action, reason }),
+    },
+    'Manual recovery failed'
+  );
+}
+
 export function getConfiguredApiBaseUrl() {
   return API_BASE_URL || 'Relative (/api proxy)';
 }

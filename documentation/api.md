@@ -1,4 +1,4 @@
-# AutoHealCloud API Documentation (Stage 4)
+# AutoHealCloud API Documentation (Stage 5)
 
 Base URL (local development): `http://127.0.0.1:8000`
 
@@ -8,35 +8,50 @@ Interactive OpenAPI docs:
 
 ---
 
-## Health, Application, Build & Deployment Endpoints (Stages 0–3)
+## Stages 0–4 Endpoints
 
 - `GET /api/health` — Service health check.
-- `POST /api/applications/validate`, `POST /api/applications/clone`, `POST /api/applications`, `GET /api/applications`, `GET /api/applications/{application_id}` — GitHub repo validation, cloning, and registration.
+- `POST /api/applications/validate`, `POST /api/applications/clone`, `POST /api/applications`, `GET /api/applications`, `GET /api/applications/{application_id}` — GitHub validation, cloning, and registration.
 - `POST /api/applications/{application_id}/inspect`, `POST /api/applications/{application_id}/build`, `GET /api/applications/{application_id}/builds`, `GET /api/builds/{build_id}` — Static inspection and isolated Docker builds.
 - `POST /api/applications/{application_id}/deploy`, `GET /api/applications/{application_id}/deployments`, `GET /api/deployments/{deployment_id}`, `POST /api/deployments/{deployment_id}/stop`, `POST /api/deployments/{deployment_id}/restart`, `DELETE /api/deployments/{deployment_id}` — Container deployment and runtime lifecycle management.
 - `ANY /apps/{deployment_id}/{subpath}` — Validated reverse-proxy gateway for `RUNNING` containers.
+- `GET /api/deployments/{deployment_id}/metrics`, `GET /api/deployments/{deployment_id}/health`, `GET /api/monitoring/overview`, `GET /api/monitoring/alerts`, `POST /api/monitoring/alerts/{alert_id}/acknowledge`, `WS /api/monitoring/ws/{deployment_id}` — Real-time monitoring, health checks, and alerts.
 
 ---
 
-## Monitoring, Health & Alert Endpoints (Stage 4)
+## Self-Healing Endpoints (Stage 5)
 
-> **Authentication:** All Stage 4 monitoring endpoints require `MONITORING_API_TOKEN` passed via `X-Monitoring-Token: <token>`, `Authorization: Bearer <token>`, or `?token=<token>` (WebSocket). Missing or invalid tokens return `401 Unauthorized` (or WebSocket close code `4001`).
-> **Ownership & Rate Limiting:** Passing `application_id` (query or `X-Application-Id`) validates deployment ownership (`403` / WS `4003` on mismatch). Requests exceeding `MONITORING_RATE_LIMIT_PER_MINUTE` return `429` (or WS `4029`).
+> **Authentication & Authorization:** All Stage 5 endpoints require `MONITORING_API_TOKEN` (`X-Monitoring-Token` or `Authorization: Bearer`), enforce per-client rate limits (`429`), and validate optional `application_id` ownership (`403` on mismatch).
 
-### `GET /api/deployments/{deployment_id}/metrics?limit=100`
-Returns bounded chronological metric history (`1 <= limit <= 500`) including `cpu_percent`, `memory_usage_bytes`, `memory_limit_bytes`, `memory_percent`, `network_rx_bytes`, `network_tx_bytes`, `uptime_seconds`, `restart_count`, `container_status`, `exit_code`, `health_classification`, `health_check_result`, and `recorded_at`.
+### `GET /api/self-healing/policies`
+Lists recovery policies across deployments (creating safe defaults if not yet initialized).
 
-### `GET /api/deployments/{deployment_id}/health`
-Collects a fresh live Docker + HTTP health sample, evaluates health thresholds & consecutive failure counts, synchronizes alerts, enforces retention pruning, and returns the `HealthCheckResponse`.
+### `GET /api/self-healing/policies/{deployment_id}`
+Retrieves (or initializes default) `RecoveryPolicyResponse` for `deployment_id`.
 
-### `GET /api/monitoring/overview?refresh=true`
-Returns fleet summary (`total_deployed_applications`, `healthy_containers`, `warning_containers`, `critical_containers`, `unavailable_containers`, `active_alerts_count`) and per-deployment latest telemetry (`items`).
+### `PUT /api/self-healing/policies/{deployment_id}`
+Updates `enabled`, `auto_recovery_enabled`, `permitted_actions` (`RESTART_CONTAINER`, `VERIFY_HEALTH`), `max_retries` (`1–10`), `cooldown_seconds` (`10–3600`), `verification_timeout_seconds` (`2–120`), and optional `reset_retry_count: true`.
 
-### `GET /api/monitoring/alerts?deployment_id=...&resolved=false&limit=100`
-Lists alert records filtered optionally by `deployment_id`, `application_id`, and `resolved` state.
+### `GET /api/self-healing/events?deployment_id=...&status=...&limit=100`
+Lists recovery audit events (`PENDING`, `RUNNING`, `RECOVERED`, `FAILED`, `BLOCKED`) ordered newest first, plus summary counts (`total_attempts`, `recovered`, `failed`, `blocked`, `recovering_deployments`).
 
-### `POST /api/monitoring/alerts/{alert_id}/acknowledge`
-Marks an alert as acknowledged (`acknowledged: true`, `acknowledged_at`).
+### `GET /api/self-healing/events/{event_id}`
+Retrieves a single `RecoveryEventResponse` by `event_id`.
 
-### `WS /api/monitoring/ws/{deployment_id}?token=<token>&application_id=<uuid>`
-Authenticated WebSocket stream broadcasting live `telemetry` frames (`metric`, `health`, and `active_alerts`) every `MONITORING_INTERVAL_SECONDS` from a shared per-deployment collector task. Supports `"ping"` text frames (`{"type": "pong"}`).
+### `POST /api/self-healing/deployments/{deployment_id}/recover`
+Manually triggers a controlled recovery action (`RESTART_CONTAINER` or `VERIFY_HEALTH`) with an optional `reason`.
+
+**Request Body:**
+```json
+{
+  "action": "RESTART_CONTAINER",
+  "reason": "Operator requested restart after HTTP 502 spike."
+}
+```
+
+**Responses:**
+- `201 Created`: `RecoveryEventResponse` (`RECOVERED` or `FAILED`).
+- `400 Bad Request`: Invalid UUID or unsupported action.
+- `401 Unauthorized` / `403 Forbidden`: Missing/invalid monitoring token or ownership mismatch.
+- `404 Not Found`: Deployment not found.
+- `409 Conflict`: Recovery already in progress, policy disabled, cooldown active, or retry limit exhausted (`BLOCKED` audit record persisted).

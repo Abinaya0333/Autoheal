@@ -9,6 +9,10 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.models.deployment import Deployment
 from app.services.monitoring_service import record_monitoring_sample
+from app.services.self_healing_service import (
+    evaluate_and_trigger_auto_recovery,
+    is_recovery_in_progress,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -94,12 +98,29 @@ def _collect_and_serialize_sync(
         db.close()
 
 
+def _run_auto_recovery_sync(
+    deployment_id: str,
+    session_factory: Callable[[], Session],
+    settings: Settings,
+) -> None:
+    db = session_factory()
+    try:
+        evaluate_and_trigger_auto_recovery(
+            db,
+            deployment_id=deployment_id,
+            settings=settings,
+        )
+    finally:
+        db.close()
+
+
 class MonitoringHub:
     """Shares one periodic Docker telemetry collector per subscribed deployment_id."""
 
     def __init__(self) -> None:
         self._subscribers: dict[str, set[WebSocket]] = defaultdict(set)
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._recovery_tasks: dict[str, asyncio.Task[None]] = {}
         self._lock = asyncio.Lock()
 
     def subscriber_count(self, deployment_id: str) -> int:
@@ -187,6 +208,21 @@ class MonitoringHub:
                     break
 
                 await self.broadcast(deployment_id, payload)
+
+                # Trigger Stage 5 failure evaluation & recovery asynchronously without blocking telemetry
+                health_level = (payload.get("health") or {}).get("health_classification")
+                if health_level in ("WARNING", "CRITICAL") and not is_recovery_in_progress(deployment_id):
+                    existing_rec = self._recovery_tasks.get(deployment_id)
+                    if existing_rec is None or existing_rec.done():
+                        self._recovery_tasks[deployment_id] = asyncio.create_task(
+                            self._run_recovery_task(
+                                deployment_id=deployment_id,
+                                session_factory=session_factory,
+                                settings=settings,
+                            ),
+                            name=f"self-healing-{deployment_id[:8]}",
+                        )
+
                 await asyncio.sleep(settings.monitoring_interval_seconds)
         except asyncio.CancelledError:
             raise
@@ -201,10 +237,32 @@ class MonitoringHub:
                 },
             )
 
+    async def _run_recovery_task(
+        self,
+        *,
+        deployment_id: str,
+        session_factory: Callable[[], Session],
+        settings: Settings,
+    ) -> None:
+        try:
+            await asyncio.to_thread(
+                _run_auto_recovery_sync,
+                deployment_id,
+                session_factory,
+                settings,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.exception("Background self-healing task error for %s: %s", deployment_id, exc)
+        finally:
+            self._recovery_tasks.pop(deployment_id, None)
+
     async def shutdown(self) -> None:
         async with self._lock:
-            tasks = list(self._tasks.values())
+            tasks = list(self._tasks.values()) + list(self._recovery_tasks.values())
             self._tasks.clear()
+            self._recovery_tasks.clear()
             self._subscribers.clear()
 
         for task in tasks:

@@ -9,6 +9,13 @@ from app.models.monitoring import (
     HealthClassification,
     MonitoringMetric,
 )
+from app.models.self_healing import (
+    RecoveryAction,
+    RecoveryEvent,
+    RecoveryEventStatus,
+    RecoveryPolicy,
+    RecoveryTriggerMode,
+)
 
 __all__ = [
     "Alert",
@@ -22,4 +29,9 @@ __all__ = [
     "HealthCheck",
     "HealthClassification",
     "MonitoringMetric",
+    "RecoveryAction",
+    "RecoveryEvent",
+    "RecoveryEventStatus",
+    "RecoveryPolicy",
+    "RecoveryTriggerMode",
 ]

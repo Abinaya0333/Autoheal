@@ -5,6 +5,7 @@ import {
   LayoutDashboard,
   Rocket,
   Settings,
+  ShieldPlus,
   X,
 } from 'lucide-react';
 
@@ -13,6 +14,7 @@ export const NAV_ITEMS = [
   { id: 'applications', label: 'Applications', icon: Boxes },
   { id: 'deployments', label: 'Deployments', icon: Rocket },
   { id: 'monitoring', label: 'Monitoring', icon: Activity },
+  { id: 'self-healing', label: 'Self-Healing', icon: ShieldPlus },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
@@ -97,13 +99,13 @@ export default function Sidebar({ activePage, onNavigate, isOpen, onClose }) {
         <div className="border-t border-slate-800/80 p-4">
           <div className="rounded-lg border border-slate-800 bg-surface-950/70 px-3 py-2.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-300">Monitoring Engine</span>
+              <span className="text-xs font-medium text-slate-300">Self-Healing Engine</span>
               <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-300">
-                STAGE 4
+                STAGE 5
               </span>
             </div>
             <p className="mt-1 text-[11px] text-slate-500">
-              Live telemetry, health & alerts active
+              Automated recovery & verification active
             </p>
           </div>
         </div>

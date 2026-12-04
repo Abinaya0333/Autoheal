@@ -58,6 +58,13 @@ class Settings(BaseSettings):
     monitoring_sustained_breach_count: int = Field(default=3, ge=1, le=20)
     monitoring_health_failure_confirmation_count: int = Field(default=2, ge=1, le=10)
 
+    # Stage 5: Automated Self-Healing Policy Defaults
+    self_healing_default_enabled: bool = Field(default=True)
+    self_healing_default_auto_recovery: bool = Field(default=True)
+    self_healing_default_max_retries: int = Field(default=3, ge=1, le=10)
+    self_healing_default_cooldown_seconds: int = Field(default=60, ge=10, le=3600)
+    self_healing_default_verification_timeout_seconds: int = Field(default=15, ge=2, le=120)
+
     postgres_host: Optional[str] = Field(default=None)
     postgres_port: int = Field(default=5432)
     postgres_db: Optional[str] = Field(default=None)

@@ -1,51 +1,39 @@
-# AutoHealCloud Architecture (Stage 4)
+# AutoHealCloud Architecture (Stage 5)
 
 ## Overview
 AutoHealCloud separates the platform into four clear boundaries:
 
-1. **Frontend (`frontend/`)** — React + Vite + Tailwind CSS control plane (`Dashboard`, `Applications`, `Deployments`, `Monitoring`, `Settings`) providing GitHub repository onboarding, project inspection, isolated Docker builds, runtime deployment lifecycle management, and real-time monitoring charts & alert management.
+1. **Frontend (`frontend/`)** — React + Vite + Tailwind CSS control plane (`Dashboard`, `Applications`, `Deployments`, `Monitoring`, `Self-Healing`, `Settings`) providing GitHub repository onboarding, static project inspection, isolated Docker builds, runtime deployment lifecycle management, real-time monitoring charts, and automated self-healing policy/history controls.
 2. **Backend (`backend/`)** — FastAPI application (`app/main.py`) structured around:
-   - `app/core/`: environment configuration, SQLAlchemy engine/session management, global JSON error handling, and Stage 4 monitoring authentication/rate limiting (`monitoring_security.py`).
-   - `app/models/`: `Application`, `Build`, `Deployment`, `MonitoringMetric`, `HealthCheck`, and `Alert`.
+   - `app/core/`: environment configuration, SQLAlchemy engine/session management, global JSON error handling, and monitoring/self-healing authentication & rate limiting (`monitoring_security.py`).
+   - `app/models/`: `Application`, `Build`, `Deployment`, `MonitoringMetric`, `HealthCheck`, `Alert`, `RecoveryPolicy`, and `RecoveryEvent`.
    - `app/schemas/`: Pydantic request/response contracts.
    - `app/services/`:
      - `github_service.py`, `project_inspector.py`, `docker_builder.py` (Stages 1–2)
      - `image_service.py`, `deployment_service.py` (Stage 3)
-     - `monitoring_service.py`: Docker `stats(stream=False)` metrics, HTTP health probing, and retention pruning.
-     - `health_service.py`: `HEALTHY` / `WARNING` / `CRITICAL` / `UNKNOWN` classification with sustained-breach and consecutive-failure confirmation.
-     - `alert_service.py`: Deduplicated incident alerts and automatic resolution on recovery.
-     - `monitoring_hub.py`: Shared asyncio WebSocket telemetry hub (one collector task per subscribed deployment).
-   - `app/api/routes/`: `/api/health`, `/api/applications/*`, `/api/builds/*`, `/api/deployments/*`, `/api/monitoring/*`, `/api/monitoring/ws/{deployment_id}`, and `/apps/{deployment_id}/`.
-3. **Infrastructure (`infrastructure/`)** — PostgreSQL 16 via Docker Compose (`autohealcloud_net`), init DDL scripts (`001..004*.sql`), and Nginx reverse-proxy config.
+     - `monitoring_service.py`, `health_service.py`, `alert_service.py`, `monitoring_hub.py` (Stage 4)
+     - `self_healing_service.py`: Stage 5 confirmed failure detection, recovery policy enforcement, concurrency locking, container ownership checks, controlled restart, and health verification.
+   - `app/api/routes/`: `/api/health`, `/api/applications/*`, `/api/builds/*`, `/api/deployments/*`, `/api/monitoring/*`, `/api/self-healing/*`, and `/apps/{deployment_id}/`.
+3. **Infrastructure (`infrastructure/`)** — PostgreSQL 16 via Docker Compose (`autohealcloud_net`), init DDL scripts (`001..005*.sql`), and Nginx reverse-proxy config.
 4. **Documentation (`documentation/`)** — Architectural and API specifications.
 
 ---
 
-## Stage 4 Monitoring, Health & Alert Architecture
+## Stage 5 Automated Self-Healing Lifecycle
 
-### 1. Metrics Collection (`monitoring_service.py`)
-- Uses non-streaming Docker SDK calls (`container.stats(stream=False)` + `container.reload()`) on configurable intervals (`MONITORING_INTERVAL_SECONDS=5`) rather than unbounded streams.
-- **CPU %:** `(cpu_delta / system_delta) * online_cpus * 100.0` from `cpu_stats` and `precpu_stats`.
-- **Memory Usage & %:** `(usage - inactive_file_or_cache) / limit * 100.0` supporting both cgroups v1 and v2.
-- **Network I/O:** Summed `rx_bytes` and `tx_bytes` across all container interfaces.
-- **State, Uptime, Restarts, Exit Code:** Extracted from `State.Status`, `State.StartedAt`, `RestartCount`, `State.ExitCode`, and `State.Health.Status`.
-- **HTTP Health Probe:** Bounded 3-second `GET http://127.0.0.1:<assigned_port>/` within `[DEPLOY_PORT_MIN, DEPLOY_PORT_MAX]`.
+1. **Confirmed Failure Detection (`detect_confirmed_failure`):**
+   - Consumes Stage 4 `MonitoringMetric`, `HealthCheck`, and `Alert` records — never duplicates telemetry collection.
+   - Ignores `HEALTHY`, `UNKNOWN` (Docker unavailable), manually `STOPPED` deployments, and single transient `WARNING` checks.
+   - Triggers only on confirmed conditions: unexpected container stop (`exited`/`dead`/`missing`/`stopped`), repeated consecutive HTTP failures (`>= MONITORING_HEALTH_FAILURE_CONFIRMATION_COUNT`), sustained critical CPU (`HIGH_CPU_CRITICAL`), or unexpected restart loops.
+2. **Policy & Loop Protection (`RecoveryPolicy`):**
+   - Enforces `enabled`, `auto_recovery_enabled`, `permitted_actions` (`RESTART_CONTAINER`, `VERIFY_HEALTH`), `max_retries` (`1..10`), `cooldown_seconds` (`10..3600`), and `verification_timeout_seconds` (`2..120`).
+   - Per-deployment in-memory lock (`_active_recovery_deployments`) + database `PENDING`/`RUNNING` guard prevent concurrent duplicate recovery operations.
+   - Exhausted retries (`retry_count >= max_retries`) or active cooldowns record `BLOCKED` audit events and stop automatic loops until operator intervention (`reset_retry_count`).
+3. **Controlled Execution & Verification (`execute_recovery`):**
+   - Verifies container management labels (`autohealcloud.managed == "true"` and `autohealcloud.deployment_id == deployment.deployment_id`) before calling `container.restart(timeout=10)`.
+   - Polls Stage 4 `record_monitoring_sample()` within `verification_timeout_seconds` and marks `RECOVERED` only when health verification confirms `HEALTHY` and `container_status == "running"`; otherwise marks `FAILED`.
+   - `MonitoringHub` triggers background recovery via an independent `asyncio.create_task()` so WebSocket telemetry collection is never blocked.
 
-### 2. Health Classification (`health_service.py`)
-- `UNKNOWN`: Docker daemon unavailable.
-- `CRITICAL`: Container `exited`/`dead`/`missing`/`stopped`, confirmed HTTP health failures (`>= MONITORING_HEALTH_FAILURE_CONFIRMATION_COUNT`, default `2`), critical memory (`>= 90%`), or sustained critical CPU (`>= 90%` for `>= MONITORING_SUSTAINED_BREACH_COUNT`, default `3` samples).
-- `WARNING`: Transient single HTTP failure, elevated CPU (`>= 70%`), or elevated memory (`>= 75%`).
-- `HEALTHY`: Container running, HTTP probe `< 500`, and resources below warning thresholds.
-
-### 3. Alert Engine & Retention
-- **Deduplication:** Open alerts are keyed by `(deployment_id, alert_type, resolved=False)` so continuing incidents update severity/description rather than spamming duplicate alerts.
-- **Auto-Resolution:** Resource, availability, and stop alerts automatically resolve once the underlying condition recovers; `CONTAINER_RESTART` fires when `restart_count` increases.
-- **Retention:** `prune_old_monitoring_records()` removes records older than `MONITORING_RETENTION_HOURS` (default `24h`) and caps per-deployment records at `MONITORING_MAX_RECORDS_PER_DEPLOYMENT` (default `500`).
-
-### 4. WebSocket Streaming & Security
-- All REST and WebSocket monitoring routes require `MONITORING_API_TOKEN` (`X-Monitoring-Token`, `Authorization: Bearer`, or `?token=...`), verify optional `application_id` ownership (`403` / WS `4003`), and enforce per-client sliding-window rate limits (`429` / WS `4029`).
-- `MonitoringHub` runs at most **one** background collector task per active `deployment_id` shared across all connected dashboard clients and cancels it immediately when the last subscriber disconnects.
-
-## Limitations (Stage 4)
-- Automated healing actions (auto-restart policies triggered by alerts, AI incident analysis with `GPT-4o-mini`, and automated deployment rollback) belong to Stage 5 and are not active yet.
-- Automated `pytest` persistence runs against an isolated temporary SQLite DB via `dependency_overrides[get_db]`; PostgreSQL DDL is provided in `infrastructure/postgres/init/001..004*.sql`.
+## Limitations (Stage 5)
+- Recovery actions are scoped to `RESTART_CONTAINER` and `VERIFY_HEALTH`; image rebuilds, automated rollback to previous builds, and `GPT-4o-mini` AI root-cause diagnosis belong to Stage 6+.
+- Automated `pytest` persistence runs against an isolated temporary SQLite DB via `dependency_overrides[get_db]`; PostgreSQL DDL is provided in `infrastructure/postgres/init/001..005*.sql`.

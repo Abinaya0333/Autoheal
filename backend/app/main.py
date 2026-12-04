@@ -10,6 +10,7 @@ from app.api.routes.deployments import applications_deploy_router, deployments_r
 from app.api.routes.health import router as health_router
 from app.api.routes.monitoring import monitoring_router
 from app.api.routes.proxy import proxy_router
+from app.api.routes.self_healing import self_healing_router
 from app.core.config import get_settings
 from app.core.database import init_db
 from app.core.errors import register_exception_handlers
@@ -37,8 +38,8 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title=settings.app_name,
-        version="0.5.0",
-        description="AutoHealCloud self-hosted mini-cloud platform API (Stage 4).",
+        version="0.6.0",
+        description="AutoHealCloud self-hosted mini-cloud platform API (Stage 5).",
         lifespan=lifespan,
     )
 
@@ -58,6 +59,7 @@ def create_app() -> FastAPI:
     app.include_router(applications_deploy_router, prefix="/api")
     app.include_router(deployments_router, prefix="/api")
     app.include_router(monitoring_router, prefix="/api")
+    app.include_router(self_healing_router, prefix="/api")
     app.include_router(proxy_router)
 
     return app
