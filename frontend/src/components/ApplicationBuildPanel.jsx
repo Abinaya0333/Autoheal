@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -9,6 +10,7 @@ import {
   Package,
   RefreshCw,
   SearchCode,
+  Terminal,
   XCircle,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader } from './Card';
@@ -44,12 +46,17 @@ export default function ApplicationBuildPanel({
   onRefreshBuilds,
   onSelectBuild,
 }) {
+  const [activeArtifactTab, setActiveArtifactTab] = useState('logs');
+
   if (!application) return null;
 
   const activeBuild = latestBuild || builds[0] || null;
   const activeBadge = activeBuild
     ? BUILD_BADGE_MAP[activeBuild.build_status] || BUILD_BADGE_MAP.PENDING
     : null;
+  const dockerfileContent =
+    activeBuild?.generated_dockerfile || inspection?.generated_dockerfile || null;
+  const buildLogsContent = activeBuild?.build_logs || null;
 
   return (
     <Card>
@@ -223,11 +230,16 @@ export default function ApplicationBuildPanel({
         {activeBuild && activeBuild.build_status === 'SUCCESS' && (
           <div className="flex items-start gap-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs text-emerald-200">
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-            <div>
+            <div className="min-w-0 flex-1">
               <p className="font-semibold">Build Completed Successfully</p>
               <p className="mt-0.5 text-emerald-300/90">
-                Build <span className="font-mono">{activeBuild.build_id}</span> finished cleanly inside an isolated container. Temporary build resources were cleaned up.
+                Build <span className="font-mono">{activeBuild.build_id}</span> finished cleanly inside an isolated non-root container.
               </p>
+              {activeBuild.image_tag && (
+                <p className="mt-1 truncate font-mono text-[11px] text-emerald-200/80">
+                  Image: {activeBuild.image_tag} ({activeBuild.image_digest?.slice(0, 22)}...)
+                </p>
+              )}
             </div>
           </div>
         )}
@@ -241,6 +253,51 @@ export default function ApplicationBuildPanel({
                 {activeBuild.build_error_summary || 'Build failed without error output.'}
               </pre>
             </div>
+          </div>
+        )}
+
+        {/* Build Logs & Hardened Dockerfile Viewer */}
+        {(buildLogsContent || dockerfileContent) && (
+          <div className="space-y-2 rounded-lg border border-slate-800 bg-surface-950/80 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                <Terminal className="h-3.5 w-3.5 text-indigo-400" />
+                <span>Build Output & Container Spec</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {buildLogsContent && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveArtifactTab('logs')}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      activeArtifactTab === 'logs'
+                        ? 'bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-500/40'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Build Logs
+                  </button>
+                )}
+                {dockerfileContent && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveArtifactTab('dockerfile')}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      activeArtifactTab === 'dockerfile' || !buildLogsContent
+                        ? 'bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-500/40'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Generated Dockerfile
+                  </button>
+                )}
+              </div>
+            </div>
+            <pre className="max-h-56 overflow-auto rounded-md border border-slate-800/80 bg-black/50 p-3 font-mono text-[11px] leading-relaxed text-slate-300">
+              {activeArtifactTab === 'dockerfile' || !buildLogsContent
+                ? dockerfileContent
+                : buildLogsContent}
+            </pre>
           </div>
         )}
 

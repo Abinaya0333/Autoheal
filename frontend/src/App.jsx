@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import Header from './components/Header';
 import Sidebar, { NAV_ITEMS } from './components/Sidebar';
+import ToastContainer from './components/ToastContainer';
 import ApplicationsPage from './pages/ApplicationsPage';
 import DashboardPage from './pages/DashboardPage';
 import DeploymentsPage from './pages/DeploymentsPage';
+import IncidentsPage from './pages/IncidentsPage';
 import MonitoringPage from './pages/MonitoringPage';
+import RollbackPage from './pages/RollbackPage';
 import SelfHealingPage from './pages/SelfHealingPage';
 import SettingsPage from './pages/SettingsPage';
 import { fetchHealth } from './services/api';
@@ -15,18 +18,34 @@ const PAGE_COMPONENTS = {
   deployments: DeploymentsPage,
   monitoring: MonitoringPage,
   'self-healing': SelfHealingPage,
+  incidents: IncidentsPage,
+  rollback: RollbackPage,
   settings: SettingsPage,
 };
 
 export default function App() {
   const [activePage, setActivePage] = useState('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [toasts, setToasts] = useState([]);
   const [healthState, setHealthState] = useState({
     status: 'checking',
     data: null,
     error: null,
     lastChecked: null,
   });
+
+  const dismissToast = useCallback((id) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const pushToast = useCallback(
+    ({ type = 'success', title, message }) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => [...prev.slice(-3), { id, type, title, message }]);
+      window.setTimeout(() => dismissToast(id), 5000);
+    },
+    [dismissToast]
+  );
 
   const checkHealth = useCallback(async (signal) => {
     setHealthState((prev) => ({
@@ -81,9 +100,11 @@ export default function App() {
         />
 
         <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6">
-          <ActivePageComponent healthState={healthState} />
+          <ActivePageComponent healthState={healthState} onToast={pushToast} />
         </main>
       </div>
+
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

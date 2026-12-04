@@ -4,48 +4,55 @@ import {
   Container,
   Database,
   Server,
+  ShieldAlert,
   ShieldCheck,
+  ShieldPlus,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader } from '../components/Card';
 import StatCard from '../components/StatCard';
 import StatusBadge from '../components/StatusBadge';
-import { listApplicationDeployments, listApplications } from '../services/api';
+import {
+  listApplicationDeployments,
+  listApplications,
+  listIncidents,
+  listSelfHealingEvents,
+} from '../services/api';
 
 const PLATFORM_MODULES = [
   {
     name: 'Frontend Control Plane',
     stack: 'React + Vite + Tailwind CSS',
-    status: 'Ready',
+    status: 'Stage 7 Active',
     variant: 'healthy',
-    notes: 'GitHub submission, inspection, Docker build, and runtime deployment management active.',
+    notes: 'All 11 control-plane sections: applications, builds, deployments, monitoring, self-healing, incidents, and rollback.',
   },
   {
-    name: 'Backend API & Proxy Gateway',
-    stack: 'Python + FastAPI + Docker SDK',
-    status: 'Stage 3 Active',
+    name: 'Backend API & Reverse-Proxy Gateway',
+    stack: 'Node.js + Express + WebSockets',
+    status: 'Active',
     variant: 'accent',
-    notes: 'Manages repositories, builds, persistent images, container lifecycle, and /apps/{id} routing.',
-  },
-  {
-    name: 'Database Layer',
-    stack: 'PostgreSQL + SQLAlchemy',
-    status: 'Configured',
-    variant: 'neutral',
-    notes: 'Persists applications, builds, and runtime deployments via environment configuration.',
+    notes: 'Validates public GitHub repos, runs static project inspection, manages non-root container lifecycles, and proxies /apps/{id}.',
   },
   {
     name: 'Monitoring & Health Intelligence',
-    stack: 'Docker Stats + WebSockets + Alert Engine',
-    status: 'Stage 4 Active',
+    stack: 'Telemetry Collector + WS Stream + Alerts',
+    status: 'Active',
     variant: 'accent',
-    notes: 'Real-time CPU/memory/network telemetry, HTTP health classification, and deduplicated alerts active.',
+    notes: 'Streams CPU, memory, network I/O, and HTTP probe classifications with deduplicated alerting.',
   },
   {
-    name: 'Automated Self-Healing Engine',
-    stack: 'Policy Engine + Controlled Container Recovery',
-    status: 'Stage 5 Active',
+    name: 'Self-Healing & Incident Intelligence',
+    stack: 'Policy Engine + Rule/AI Root-Cause Diagnostics',
+    status: 'Active',
     variant: 'accent',
-    notes: 'Confirmed failure detection, retry/cooldown policies, container restarts, and health verification active.',
+    notes: 'Detects sustained faults, triggers policy-bounded recovery, and produces root-cause analyses.',
+  },
+  {
+    name: 'Safe Version Rollback & DB Schema',
+    stack: 'Version Snapshots + PostgreSQL Init DDL (001–006)',
+    status: 'Configured',
+    variant: 'neutral',
+    notes: 'Tracks immutable image digests, verified-healthy gates, and relational schemas in infrastructure/postgres/init/.',
   },
 ];
 
@@ -54,14 +61,20 @@ export default function DashboardPage({ healthState }) {
     loading: true,
     appCount: null,
     runningContainers: null,
+    openIncidents: null,
+    recoveryAttempts: null,
     error: null,
   });
 
   useEffect(() => {
     const controller = new AbortController();
-    listApplications(controller.signal)
-      .then(async (data) => {
-        const apps = Array.isArray(data?.items) ? data.items : [];
+    Promise.all([
+      listApplications(controller.signal),
+      listIncidents({ limit: 100 }, controller.signal).catch(() => null),
+      listSelfHealingEvents({ limit: 100 }, controller.signal).catch(() => null),
+    ])
+      .then(async ([appData, incData, shData]) => {
+        const apps = Array.isArray(appData?.items) ? appData.items : [];
         const depLists = await Promise.all(
           apps.map((app) => listApplicationDeployments(app.id, controller.signal))
         );
@@ -71,8 +84,10 @@ export default function DashboardPage({ healthState }) {
 
         setSummary({
           loading: false,
-          appCount: typeof data?.total === 'number' ? data.total : apps.length,
+          appCount: typeof appData?.total === 'number' ? appData.total : apps.length,
           runningContainers: runningCount,
+          openIncidents: incData?.summary?.open ?? null,
+          recoveryAttempts: shData?.summary?.total_attempts ?? null,
           error: null,
         });
       })
@@ -82,7 +97,9 @@ export default function DashboardPage({ healthState }) {
           loading: false,
           appCount: null,
           runningContainers: null,
-          error: err.message || 'Database unavailable',
+          openIncidents: null,
+          recoveryAttempts: null,
+          error: err.message || 'Control plane unavailable',
         });
       });
     return () => controller.abort();
@@ -105,14 +122,14 @@ export default function DashboardPage({ healthState }) {
   return (
     <div className="space-y-6">
       {/* Summary Grid */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <StatCard
           icon={Server}
           label="Backend API"
           value={apiStatusLabel}
           caption={
             healthState.data?.service
-              ? `Service: ${healthState.data.service}`
+              ? `Service: ${healthState.data.service} v${healthState.data.version || '0.7.0'}`
               : healthState.error || 'Probing GET /api/health'
           }
           badge={<StatusBadge variant={apiBadgeVariant} label={apiStatusLabel} />}
@@ -122,11 +139,11 @@ export default function DashboardPage({ healthState }) {
           icon={Boxes}
           label="Registered Apps"
           value={summary.loading ? '...' : summary.appCount !== null ? String(summary.appCount) : '—'}
-          caption={summary.error ? summary.error : 'Cloned GitHub repositories ready'}
+          caption={summary.error ? summary.error : 'Validated & inspected GitHub repositories'}
           badge={
             <StatusBadge
               variant={summary.error ? 'offline' : 'accent'}
-              label={summary.error ? 'DB Error' : 'Stage 1'}
+              label={summary.error ? 'Error' : 'Active'}
               showDot={false}
             />
           }
@@ -145,24 +162,56 @@ export default function DashboardPage({ healthState }) {
           caption={
             summary.error
               ? 'Unable to query active deployments'
-              : 'Isolated RUNNING application containers'
+              : 'Isolated non-root RUNNING deployments'
           }
           badge={
             <StatusBadge
               variant={
                 summary.runningContainers > 0 ? 'healthy' : summary.error ? 'offline' : 'neutral'
               }
-              label={summary.runningContainers > 0 ? 'Running' : 'Stage 3'}
+              label={summary.runningContainers > 0 ? 'Running' : 'Idle'}
               showDot={summary.runningContainers > 0}
             />
           }
         />
 
         <StatCard
+          icon={ShieldAlert}
+          label="Open Incidents"
+          value={
+            summary.loading
+              ? '...'
+              : summary.openIncidents !== null
+                ? String(summary.openIncidents)
+                : 'Auth Req'
+          }
+          caption="Critical availability or resource failures"
+          badge={
+            <StatusBadge
+              variant={summary.openIncidents > 0 ? 'offline' : 'healthy'}
+              label={summary.openIncidents > 0 ? 'Open' : 'Clear'}
+            />
+          }
+        />
+
+        <StatCard
+          icon={ShieldPlus}
+          label="Recovery Attempts"
+          value={
+            summary.loading
+              ? '...'
+              : summary.recoveryAttempts !== null
+                ? String(summary.recoveryAttempts)
+                : 'Auth Req'
+          }
+          caption="Policy-bounded self-healing executions"
+        />
+
+        <StatCard
           icon={ShieldCheck}
           label="Security Baseline"
           value="Enforced"
-          caption="Non-root containers, no Docker socket, localhost-bound ports"
+          caption="UID 1000 non-root containers, timing-safe auth, rate limiting"
           badge={<StatusBadge variant="healthy" label="Verified" />}
         />
       </div>
@@ -172,8 +221,8 @@ export default function DashboardPage({ healthState }) {
         <Card className="xl:col-span-2">
           <CardHeader
             title="Platform Modules"
-            description="Current status of AutoHealCloud layers through Stage 5."
-            action={<StatusBadge variant="accent" label="Stage 5" showDot={false} />}
+            description="Complete AutoHealCloud control plane status through Stage 7."
+            action={<StatusBadge variant="accent" label="Stage 7" showDot={false} />}
           />
           <CardContent className="divide-y divide-slate-800/80 p-0">
             {PLATFORM_MODULES.map((mod) => (
@@ -224,10 +273,10 @@ export default function DashboardPage({ healthState }) {
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span>Database layer</span>
+                <span>Relational DDL</span>
                 <span className="inline-flex items-center gap-1 font-mono text-slate-300">
                   <Database className="h-3.5 w-3.5 text-slate-400" />
-                  PostgreSQL
+                  PostgreSQL (001–006)
                 </span>
               </div>
             </div>

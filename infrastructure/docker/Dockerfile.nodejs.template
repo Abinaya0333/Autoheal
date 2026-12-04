@@ -1,0 +1,28 @@
+# AutoHealCloud Hardened Node.js Runtime Template
+# Fixes the non-root /app/node_modules EACCES permission error by creating appuser (UID/GID 1000)
+# and granting /app ownership BEFORE switching to USER 1000:1000 and running npm ci/install.
+
+FROM node:20-alpine
+
+RUN addgroup -S -g 1000 appgroup \
+  && adduser -S -u 1000 -G appgroup appuser \
+  && mkdir -p /app /app/node_modules \
+  && chown -R 1000:1000 /app
+
+WORKDIR /app
+
+USER 1000:1000
+
+COPY --chown=1000:1000 package*.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+
+COPY --chown=1000:1000 . .
+
+ENV NODE_ENV=production
+ENV PORT=8080
+EXPOSE 8080
+
+HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:8080/health || exit 1
+
+CMD ["npm", "start"]

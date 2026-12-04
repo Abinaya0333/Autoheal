@@ -102,8 +102,8 @@ export default function ApplicationDetailsModal({ application, loading, error, o
 
               <p className="rounded-lg border border-slate-800 bg-surface-850/60 px-3.5 py-2.5 text-xs text-slate-400">
                 Status <strong className="text-slate-200">{application.status}</strong> indicates the
-                repository is cloned into an isolated workspace and registered. Container deployment
-                will be added in Stage 2.
+                repository is cloned into an isolated workspace and registered for static
+                inspection, non-root container builds, health monitoring, self-healing, and rollback.
               </p>
             </div>
           )}

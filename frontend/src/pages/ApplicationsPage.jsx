@@ -43,7 +43,7 @@ function formatDate(isoString) {
   return Number.isNaN(date.getTime()) ? isoString : date.toLocaleString();
 }
 
-export default function ApplicationsPage() {
+export default function ApplicationsPage({ onToast }) {
   const [repositoryUrl, setRepositoryUrl] = useState('');
   const [branchName, setBranchName] = useState('');
   const [applicationName, setApplicationName] = useState('');
@@ -818,6 +818,7 @@ export default function ApplicationsPage() {
         onDelete={handleDeleteDeployment}
         onRefreshDeployments={loadDeployments}
         onSelectDeployment={handleSelectDeployment}
+        onToast={onToast}
       />
 
       {detailsOpen && (

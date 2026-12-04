@@ -329,6 +329,130 @@ export async function triggerManualRecovery(deploymentId, { action, reason }) {
   );
 }
 
+export async function getDeploymentLogs(deploymentId, signal) {
+  return requestJson(
+    `/api/deployments/${encodeURIComponent(deploymentId)}/logs`,
+    { method: 'GET', signal },
+    'Failed to load deployment logs'
+  );
+}
+
+export async function simulateDeploymentFault(deploymentId, faultType = 'CRASH_CONTAINER') {
+  return requestJson(
+    `/api/deployments/${encodeURIComponent(deploymentId)}/simulate-fault`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ fault_type: faultType }),
+    },
+    'Failed to simulate fault'
+  );
+}
+
+export async function listApplicationVersions(applicationId, signal) {
+  return requestJson(
+    `/api/applications/${encodeURIComponent(applicationId)}/versions`,
+    { method: 'GET', signal, headers: monitoringHeaders() },
+    'Failed to load deployment versions'
+  );
+}
+
+export async function listIncidents(paramsObj = {}, signal) {
+  const params = new URLSearchParams();
+  if (paramsObj.deploymentId) params.set('deployment_id', paramsObj.deploymentId);
+  if (paramsObj.status) params.set('status', paramsObj.status);
+  if (paramsObj.severity) params.set('severity', paramsObj.severity);
+  if (paramsObj.limit) params.set('limit', String(paramsObj.limit));
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return requestJson(
+    `/api/incidents${qs}`,
+    { method: 'GET', signal, headers: monitoringHeaders() },
+    'Failed to load incidents'
+  );
+}
+
+export async function analyzeIncident(incidentId) {
+  return requestJson(
+    `/api/incidents/${encodeURIComponent(incidentId)}/analyze`,
+    { method: 'POST', headers: monitoringHeaders() },
+    'Incident analysis failed'
+  );
+}
+
+export async function getIncidentAnalysis(incidentId, signal) {
+  return requestJson(
+    `/api/incidents/${encodeURIComponent(incidentId)}/analysis`,
+    { method: 'GET', signal, headers: monitoringHeaders() },
+    'Failed to load incident analysis'
+  );
+}
+
+export async function resolveIncident(incidentId, resolutionNotes) {
+  return requestJson(
+    `/api/incidents/${encodeURIComponent(incidentId)}/resolve`,
+    {
+      method: 'POST',
+      headers: monitoringHeaders(),
+      body: JSON.stringify({ resolution_notes: resolutionNotes }),
+    },
+    'Failed to resolve incident'
+  );
+}
+
+export async function listRollbackPolicies(signal) {
+  return requestJson(
+    '/api/rollback/policies',
+    { method: 'GET', signal, headers: monitoringHeaders() },
+    'Failed to load rollback policies'
+  );
+}
+
+export async function updateRollbackPolicy(applicationId, payload) {
+  return requestJson(
+    `/api/rollback/policies/${encodeURIComponent(applicationId)}`,
+    {
+      method: 'PUT',
+      headers: monitoringHeaders(),
+      body: JSON.stringify(payload),
+    },
+    'Failed to update rollback policy'
+  );
+}
+
+export async function listRollbackEvents(limit = 100, signal) {
+  return requestJson(
+    `/api/rollback/events?limit=${limit}`,
+    { method: 'GET', signal, headers: monitoringHeaders() },
+    'Failed to load rollback history'
+  );
+}
+
+export async function previewRollback(deploymentId, targetVersionId = null) {
+  return requestJson(
+    `/api/rollback/deployments/${encodeURIComponent(deploymentId)}/preview`,
+    {
+      method: 'POST',
+      headers: monitoringHeaders(),
+      body: JSON.stringify(targetVersionId ? { target_version_id: targetVersionId } : {}),
+    },
+    'Rollback preview failed'
+  );
+}
+
+export async function executeRollback(deploymentId, { targetVersionId = null, reason = '' } = {}) {
+  return requestJson(
+    `/api/rollback/deployments/${encodeURIComponent(deploymentId)}/execute`,
+    {
+      method: 'POST',
+      headers: monitoringHeaders(),
+      body: JSON.stringify({
+        ...(targetVersionId ? { target_version_id: targetVersionId } : {}),
+        reason,
+      }),
+    },
+    'Rollback execution failed'
+  );
+}
+
 export function getConfiguredApiBaseUrl() {
   return API_BASE_URL || 'Relative (/api proxy)';
 }

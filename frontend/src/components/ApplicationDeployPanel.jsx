@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Container,
   ExternalLink,
   Globe,
@@ -9,10 +11,13 @@ import {
   Rocket,
   RotateCw,
   Square,
+  Terminal,
   Trash2,
   XCircle,
 } from 'lucide-react';
+import { getDeploymentLogs, simulateDeploymentFault } from '../services/api';
 import { Card, CardContent, CardHeader } from './Card';
+import ConfirmModal from './ConfirmModal';
 import StatusBadge from './StatusBadge';
 
 const DEPLOYMENT_BADGE_MAP = {
@@ -45,10 +50,35 @@ export default function ApplicationDeployPanel({
   onDelete,
   onRefreshDeployments,
   onSelectDeployment,
+  onToast,
 }) {
-  if (!application) return null;
+  const [logs, setLogs] = useState([]);
+  const [loadingLogs, setLoadingLogs] = useState(false);
+  const [faultType, setFaultType] = useState('CRASH_CONTAINER');
+  const [simulating, setSimulating] = useState(false);
+  const [confirmAction, setConfirmAction] = useState(null);
 
   const activeDeployment = selectedDeployment || deployments[0] || null;
+  const activeDeploymentId = activeDeployment?.deployment_id || null;
+
+  useEffect(() => {
+    if (!activeDeploymentId) {
+      setLogs([]);
+      return undefined;
+    }
+    const controller = new AbortController();
+    setLoadingLogs(true);
+    getDeploymentLogs(activeDeploymentId, controller.signal)
+      .then((res) => setLogs(Array.isArray(res?.lines) ? res.lines : []))
+      .catch((err) => {
+        if (err.name !== 'AbortError') setLogs([]);
+      })
+      .finally(() => setLoadingLogs(false));
+    return () => controller.abort();
+  }, [activeDeploymentId, activeDeployment?.deployment_status]);
+
+  if (!application) return null;
+
   const activeBadge = activeDeployment
     ? DEPLOYMENT_BADGE_MAP[activeDeployment.deployment_status] || DEPLOYMENT_BADGE_MAP.PENDING
     : null;
@@ -58,11 +88,61 @@ export default function ApplicationDeployPanel({
   );
   const canDeploy = !deploying && !hasRunningDeployment;
 
+  async function handleRefreshLogs() {
+    if (!activeDeploymentId) return;
+    setLoadingLogs(true);
+    try {
+      const res = await getDeploymentLogs(activeDeploymentId);
+      setLogs(Array.isArray(res?.lines) ? res.lines : []);
+    } catch {
+      // ignore transient error
+    } finally {
+      setLoadingLogs(false);
+    }
+  }
+
+  async function handleSimulateFault() {
+    if (!activeDeploymentId) return;
+    setSimulating(true);
+    try {
+      const res = await simulateDeploymentFault(activeDeploymentId, faultType);
+      await onRefreshDeployments(application.id);
+      await handleRefreshLogs();
+      onToast?.({
+        type: 'success',
+        title: 'Controlled Fault Injected',
+        message: res?.incident
+          ? `Simulated ${faultType} and created incident ${res.incident.incident_id.slice(0, 8)}.`
+          : `Simulated ${faultType} on deployment.`,
+      });
+    } catch (err) {
+      onToast?.({
+        type: 'error',
+        title: 'Fault Simulation Failed',
+        message: err.message || 'Unable to inject controlled fault.',
+      });
+    } finally {
+      setSimulating(false);
+    }
+  }
+
+  async function handleConfirmedLifecycle() {
+    if (!confirmAction) return;
+    const { type, deploymentId } = confirmAction;
+    setConfirmAction(null);
+    if (type === 'stop') {
+      await onStop(deploymentId);
+    } else if (type === 'delete') {
+      await onDelete(deploymentId);
+    }
+  }
+
   return (
+    <>
     <Card>
       <CardHeader
         title={`Deployment & Runtime — ${application.application_name}`}
-        description="Manage isolated Docker container deployments, assigned localhost ports, and secure application access URLs."
+        description="Manage isolated non-root container deployments, runtime logs, localhost ports, and access URLs."
         action={
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -161,7 +241,7 @@ export default function ApplicationDeployPanel({
           </div>
         </div>
 
-        {/* Lifecycle Controls for Selected Deployment */}
+        {/* Lifecycle & Fault Testing Controls */}
         {activeDeployment && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-surface-950/60 px-4 py-3">
             <div className="text-xs text-slate-400">
@@ -184,7 +264,9 @@ export default function ApplicationDeployPanel({
               {activeDeployment.deployment_status === 'RUNNING' && (
                 <button
                   type="button"
-                  onClick={() => onStop(activeDeployment.deployment_id)}
+                  onClick={() =>
+                    setConfirmAction({ type: 'stop', deploymentId: activeDeployment.deployment_id })
+                  }
                   disabled={actionInFlightId === activeDeployment.deployment_id}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
                 >
@@ -193,7 +275,7 @@ export default function ApplicationDeployPanel({
                 </button>
               )}
 
-              {['RUNNING', 'STOPPED'].includes(activeDeployment.deployment_status) && (
+              {['RUNNING', 'STOPPED', 'FAILED'].includes(activeDeployment.deployment_status) && (
                 <button
                   type="button"
                   onClick={() => onRestart(activeDeployment.deployment_id)}
@@ -209,9 +291,34 @@ export default function ApplicationDeployPanel({
                 </button>
               )}
 
+              <div className="flex items-center gap-1.5 border-l border-slate-800 pl-2">
+                <select
+                  aria-label="Fault simulation scenario"
+                  value={faultType}
+                  onChange={(e) => setFaultType(e.target.value)}
+                  className="rounded-lg border border-slate-700 bg-surface-900 px-2 py-1.5 text-[11px] text-slate-200 focus:border-indigo-500 focus:outline-none"
+                >
+                  <option value="CRASH_CONTAINER">Crash Container</option>
+                  <option value="HIGH_CPU">High CPU Spike</option>
+                  <option value="HIGH_MEMORY">High Memory Pressure</option>
+                  <option value="HTTP_502">HTTP 502 Probe</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={handleSimulateFault}
+                  disabled={simulating}
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  <span>{simulating ? 'Injecting...' : 'Simulate Fault'}</span>
+                </button>
+              </div>
+
               <button
                 type="button"
-                onClick={() => onDelete(activeDeployment.deployment_id)}
+                onClick={() =>
+                  setConfirmAction({ type: 'delete', deploymentId: activeDeployment.deployment_id })
+                }
                 disabled={actionInFlightId === activeDeployment.deployment_id}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
               >
@@ -219,6 +326,30 @@ export default function ApplicationDeployPanel({
                 <span>Remove</span>
               </button>
             </div>
+          </div>
+        )}
+
+        {/* Runtime Deployment Logs */}
+        {activeDeployment && (
+          <div className="space-y-2 rounded-lg border border-slate-800 bg-surface-950/80 p-3.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                <Terminal className="h-3.5 w-3.5 text-indigo-400" />
+                <span>Container Runtime Logs</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleRefreshLogs}
+                disabled={loadingLogs}
+                className="inline-flex items-center gap-1 rounded border border-slate-800 bg-surface-900 px-2 py-0.5 text-[11px] text-slate-300 hover:text-white"
+              >
+                <RefreshCw className={`h-3 w-3 ${loadingLogs ? 'animate-spin' : ''}`} />
+                <span>Refresh Logs</span>
+              </button>
+            </div>
+            <pre className="max-h-40 overflow-auto rounded border border-slate-800/80 bg-black/50 p-3 font-mono text-[11px] leading-relaxed text-slate-300">
+              {logs.length > 0 ? logs.join('\n') : 'No runtime log lines recorded yet.'}
+            </pre>
           </div>
         )}
 
@@ -326,5 +457,21 @@ export default function ApplicationDeployPanel({
         </div>
       </CardContent>
     </Card>
+
+    <ConfirmModal
+      open={Boolean(confirmAction)}
+      tone={confirmAction?.type === 'delete' ? 'danger' : 'accent'}
+      title={confirmAction?.type === 'delete' ? 'Remove Deployment Container' : 'Stop Running Deployment'}
+      description={
+        confirmAction?.type === 'delete'
+          ? `Permanently stop and delete deployment ${confirmAction.deploymentId.slice(0, 8)} along with its telemetry and policy records?`
+          : `Stop running container ${confirmAction?.deploymentId?.slice(0, 8)}? Application traffic via /apps/${confirmAction?.deploymentId} will return 503 until restarted.`
+      }
+      confirmLabel={confirmAction?.type === 'delete' ? 'Remove Deployment' : 'Stop Container'}
+      busy={Boolean(actionInFlightId)}
+      onConfirm={handleConfirmedLifecycle}
+      onCancel={() => setConfirmAction(null)}
+    />
+    </>
   );
 }
