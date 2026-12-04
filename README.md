@@ -2,8 +2,8 @@
 
 **AutoHealCloud** is a self-hosted mini-cloud hosting platform built for the **Clash of Commits** hackathon. Its goal is to build, run, isolate, monitor, and automatically roll back user repositories with AI-assisted diagnostics.
 
-> **Current Status: Stage 0 — Project Foundation**
-> Stage 0 establishes the project structure, dark-themed control-plane UI, FastAPI backend skeleton, PostgreSQL environment configuration, Docker Compose database service, documentation, and Git workflow. Repository cloning, container orchestration, live routing, monitoring streams, and AI-driven rollback are intentionally deferred to later stages.
+> **Current Status: Stage 1 — GitHub Repository Integration**
+> Stage 1 adds public GitHub HTTPS repository validation, safe shallow cloning into isolated workspaces, PostgreSQL `applications` persistence (`READY` status), application listing, and detail inspection in the dark-themed React UI. Container builds, live routing, monitoring streams, and AI-driven rollback remain deferred to later stages.
 
 ---
 

@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'react';
 import {
+  Boxes,
   Container,
   Database,
   Server,
@@ -7,39 +9,67 @@ import {
 import { Card, CardContent, CardHeader } from '../components/Card';
 import StatCard from '../components/StatCard';
 import StatusBadge from '../components/StatusBadge';
+import { listApplications } from '../services/api';
 
-const FOUNDATION_MODULES = [
+const PLATFORM_MODULES = [
   {
     name: 'Frontend Control Plane',
     stack: 'React + Vite + Tailwind CSS',
     status: 'Ready',
     variant: 'healthy',
-    notes: 'Responsive dark UI shell and sidebar navigation initialized.',
+    notes: 'GitHub repository submission, validation, cloning, and application details UI active.',
   },
   {
     name: 'Backend API Service',
     stack: 'Python + FastAPI',
-    status: 'Stage 0 Active',
+    status: 'Stage 1 Active',
     variant: 'accent',
-    notes: 'Exposes GET /api/health with CORS and structured error handlers.',
+    notes: 'Exposes /api/health and /api/applications/* validation, cloning, and registration routes.',
   },
   {
     name: 'Database Layer',
-    stack: 'PostgreSQL + SQLAlchemy Config',
+    stack: 'PostgreSQL + SQLAlchemy',
     status: 'Configured',
     variant: 'neutral',
-    notes: 'Environment-driven connection config and Docker Compose service defined.',
+    notes: 'Applications schema and environment-driven PostgreSQL connection configured.',
   },
   {
-    name: 'Execution & Orchestration',
-    stack: 'Docker SDK + Nginx + AI Recovery',
+    name: 'Container Engine & AI Recovery',
+    stack: 'Docker SDK + Nginx + GPT-4o-mini',
     status: 'Deferred',
     variant: 'neutral',
-    notes: 'Repository cloning, builds, routing, and rollback begin in later stages.',
+    notes: 'Container builds, live routing, monitoring, and auto-rollback begin in Stage 2+.',
   },
 ];
 
 export default function DashboardPage({ healthState }) {
+  const [appSummary, setAppSummary] = useState({
+    loading: true,
+    count: null,
+    error: null,
+  });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    listApplications(controller.signal)
+      .then((data) => {
+        setAppSummary({
+          loading: false,
+          count: typeof data?.total === 'number' ? data.total : (data?.items?.length ?? 0),
+          error: null,
+        });
+      })
+      .catch((err) => {
+        if (err.name === 'AbortError') return;
+        setAppSummary({
+          loading: false,
+          count: null,
+          error: err.message || 'Database unavailable',
+        });
+      });
+    return () => controller.abort();
+  }, []);
+
   const apiStatusLabel =
     healthState.status === 'healthy'
       ? 'Healthy'
@@ -71,40 +101,46 @@ export default function DashboardPage({ healthState }) {
         />
 
         <StatCard
-          icon={Database}
-          label="PostgreSQL"
-          value="Configured"
-          caption="Environment-driven connection settings"
-          badge={<StatusBadge variant="neutral" label="Compose Ready" showDot={false} />}
+          icon={Boxes}
+          label="Registered Apps"
+          value={appSummary.loading ? '...' : appSummary.count !== null ? String(appSummary.count) : '—'}
+          caption={appSummary.error ? appSummary.error : 'Cloned GitHub repositories ready'}
+          badge={
+            <StatusBadge
+              variant={appSummary.error ? 'offline' : 'accent'}
+              label={appSummary.error ? 'DB Error' : 'Stage 1'}
+              showDot={false}
+            />
+          }
         />
 
         <StatCard
           icon={Container}
           label="Active Containers"
           value="0"
-          caption="Container execution begins in Stage 1+"
-          badge={<StatusBadge variant="neutral" label="Stage 0" showDot={false} />}
+          caption="Container execution begins in Stage 2+"
+          badge={<StatusBadge variant="neutral" label="Not Deployed" showDot={false} />}
         />
 
         <StatCard
           icon={ShieldCheck}
           label="Security Baseline"
           value="Enforced"
-          caption="No Docker socket mount, no hardcoded secrets"
+          caption="HTTPS GitHub only, isolated workspaces, no code exec"
           badge={<StatusBadge variant="healthy" label="Verified" />}
         />
       </div>
 
-      {/* Foundation Status Table + Live Health Payload */}
+      {/* Platform Status Table + Live Health Payload */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
         <Card className="xl:col-span-2">
           <CardHeader
-            title="Stage 0 Foundation Modules"
-            description="Core architectural layers initialized for the AutoHealCloud platform."
-            action={<StatusBadge variant="accent" label="Stage 0" showDot={false} />}
+            title="Platform Modules"
+            description="Current status of AutoHealCloud layers through Stage 1."
+            action={<StatusBadge variant="accent" label="Stage 1" showDot={false} />}
           />
           <CardContent className="divide-y divide-slate-800/80 p-0">
-            {FOUNDATION_MODULES.map((mod) => (
+            {PLATFORM_MODULES.map((mod) => (
               <div
                 key={mod.name}
                 className="flex flex-col justify-between gap-2 px-5 py-4 sm:flex-row sm:items-center"
@@ -152,8 +188,11 @@ export default function DashboardPage({ healthState }) {
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span>Execution mode</span>
-                <span className="font-mono text-slate-300">Stage 0 (Foundation)</span>
+                <span>Database layer</span>
+                <span className="inline-flex items-center gap-1 font-mono text-slate-300">
+                  <Database className="h-3.5 w-3.5 text-slate-400" />
+                  PostgreSQL
+                </span>
               </div>
             </div>
           </CardContent>

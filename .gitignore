@@ -4,6 +4,9 @@
 .env.*.local
 !.env.example
 
+# Controlled cloned repository workspaces
+workspaces/
+
 # Python
 __pycache__/
 *.py[cod]

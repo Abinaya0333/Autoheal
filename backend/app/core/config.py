@@ -29,12 +29,22 @@ class Settings(BaseSettings):
     api_port: int = Field(default=8000)
     cors_origins: str = Field(default="http://localhost:5173,http://127.0.0.1:5173")
 
+    workspace_root: Optional[str] = Field(default=None)
+    git_timeout_seconds: int = Field(default=60, ge=5, le=300)
+
     postgres_host: Optional[str] = Field(default=None)
     postgres_port: int = Field(default=5432)
     postgres_db: Optional[str] = Field(default=None)
     postgres_user: Optional[str] = Field(default=None)
     postgres_password: Optional[str] = Field(default=None)
     database_url: Optional[str] = Field(default=None)
+
+    @property
+    def resolved_workspace_root(self) -> Path:
+        """Return the resolved root directory for isolated cloned repositories."""
+        if self.workspace_root:
+            return Path(self.workspace_root).resolve()
+        return (ROOT_DIR / "workspaces").resolve()
 
     @property
     def cors_origin_list(self) -> List[str]:

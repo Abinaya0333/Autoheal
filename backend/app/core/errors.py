@@ -3,7 +3,10 @@ import logging
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.core.database import DatabaseConfigurationError
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +41,38 @@ def register_exception_handlers(app: FastAPI) -> None:
                     "status_code": status.HTTP_422_UNPROCESSABLE_ENTITY,
                     "message": "Request validation failed",
                     "details": exc.errors(),
+                }
+            },
+        )
+
+    @app.exception_handler(DatabaseConfigurationError)
+    async def db_config_exception_handler(
+        request: Request, exc: DatabaseConfigurationError
+    ) -> JSONResponse:
+        logger.warning("Database configuration error on %s %s: %s", request.method, request.url.path, exc)
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "error": {
+                    "type": "database_error",
+                    "status_code": status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "message": "Database is not configured or unavailable.",
+                }
+            },
+        )
+
+    @app.exception_handler(SQLAlchemyError)
+    async def sqlalchemy_exception_handler(
+        request: Request, exc: SQLAlchemyError
+    ) -> JSONResponse:
+        logger.error("Database failure on %s %s: %s", request.method, request.url.path, exc)
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "error": {
+                    "type": "database_error",
+                    "status_code": status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "message": "A database error occurred. Ensure PostgreSQL is running and reachable.",
                 }
             },
         )
