@@ -34,11 +34,18 @@ const PLATFORM_MODULES = [
     notes: 'Persists applications, builds, and runtime deployments via environment configuration.',
   },
   {
-    name: 'Telemetry & AI Auto-Recovery',
-    stack: 'WebSockets + GPT-4o-mini',
+    name: 'Monitoring & Health Intelligence',
+    stack: 'Docker Stats + WebSockets + Alert Engine',
+    status: 'Stage 4 Active',
+    variant: 'accent',
+    notes: 'Real-time CPU/memory/network telemetry, HTTP health classification, and deduplicated alerts active.',
+  },
+  {
+    name: 'AI Auto-Healing & Rollback',
+    stack: 'GPT-4o-mini + Automated Rollback',
     status: 'Deferred',
     variant: 'neutral',
-    notes: 'Live health monitoring streams, crash recovery, and automated rollback begin in Stage 4+.',
+    notes: 'Automated incident remediation and container rollback begin in Stage 5.',
   },
 ];
 
@@ -165,8 +172,8 @@ export default function DashboardPage({ healthState }) {
         <Card className="xl:col-span-2">
           <CardHeader
             title="Platform Modules"
-            description="Current status of AutoHealCloud layers through Stage 3."
-            action={<StatusBadge variant="accent" label="Stage 3" showDot={false} />}
+            description="Current status of AutoHealCloud layers through Stage 4."
+            action={<StatusBadge variant="accent" label="Stage 4" showDot={false} />}
           />
           <CardContent className="divide-y divide-slate-800/80 p-0">
             {PLATFORM_MODULES.map((mod) => (

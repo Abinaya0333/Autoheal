@@ -2,8 +2,8 @@
 
 **AutoHealCloud** is a self-hosted mini-cloud hosting platform built for the **Clash of Commits** hackathon. Its goal is to build, run, isolate, monitor, and automatically roll back user repositories with AI-assisted diagnostics.
 
-> **Current Status: Stage 3 — Automated Application Deployment & Runtime Management Engine**
-> Stage 3 adds persistent Docker image management, isolated runtime container deployment with localhost port allocation (`18000–18999`), container lifecycle controls (Start, Stop, Restart, Remove), PostgreSQL `deployments` persistence, a validated reverse-proxy gateway (`/apps/{deployment_id}/`), and Nginx route generation. Live telemetry streams, crash recovery, AI repair, and rollback remain deferred to Stage 4+.
+> **Current Status: Stage 4 — Real-Time Monitoring & Health Intelligence Engine**
+> Stage 4 adds real Docker container telemetry collection (CPU, memory, network I/O, uptime, restarts, exit codes), HTTP health probing, threshold/confirmation-based health classification (`HEALTHY`, `WARNING`, `CRITICAL`, `UNKNOWN`), deduplicated alerts, authenticated WebSocket streaming (`/api/monitoring/ws/{deployment_id}`), bounded retention, and the live React Monitoring dashboard. Automated healing and rollback belong to Stage 5.
 
 ---
 
@@ -150,3 +150,6 @@ Verifies that the FastAPI control-plane service is running.
 - `POST /api/deployments/{deployment_id}/stop` & `POST /api/deployments/{deployment_id}/restart` — Stop or restart a deployed container.
 - `DELETE /api/deployments/{deployment_id}` — Force-remove a deployed container and delete its record.
 - `ANY /apps/{deployment_id}/{path}` — Validated reverse-proxy gateway to `RUNNING` application containers.
+- `GET /api/deployments/{deployment_id}/metrics` & `GET /api/deployments/{deployment_id}/health` — Authenticated metric history and live health probe.
+- `GET /api/monitoring/overview`, `GET /api/monitoring/alerts`, & `POST /api/monitoring/alerts/{alert_id}/acknowledge` — Fleet overview and alert management.
+- `WS /api/monitoring/ws/{deployment_id}` — Authenticated real-time telemetry WebSocket stream.

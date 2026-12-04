@@ -1,40 +1,51 @@
-# AutoHealCloud Architecture (Stage 3)
+# AutoHealCloud Architecture (Stage 4)
 
 ## Overview
 AutoHealCloud separates the platform into four clear boundaries:
 
-1. **Frontend (`frontend/`)** — React + Vite + Tailwind CSS control plane (`Dashboard`, `Applications`, `Deployments`, `Monitoring`, `Settings`) providing GitHub repository submission, static project inspection, isolated Docker builds, runtime deployment lifecycle management (`Deploy`, `Stop`, `Restart`, `Remove`), and live access links.
+1. **Frontend (`frontend/`)** — React + Vite + Tailwind CSS control plane (`Dashboard`, `Applications`, `Deployments`, `Monitoring`, `Settings`) providing GitHub repository onboarding, project inspection, isolated Docker builds, runtime deployment lifecycle management, and real-time monitoring charts & alert management.
 2. **Backend (`backend/`)** — FastAPI application (`app/main.py`) structured around:
-   - `app/core/`: environment configuration, lazy SQLAlchemy engine/session management, schema initialization, and global JSON error handling.
-   - `app/models/`: SQLAlchemy ORM `Application` (`applications`), `Build` (`builds`), and `Deployment` (`deployments`) models.
+   - `app/core/`: environment configuration, SQLAlchemy engine/session management, global JSON error handling, and Stage 4 monitoring authentication/rate limiting (`monitoring_security.py`).
+   - `app/models/`: `Application`, `Build`, `Deployment`, `MonitoringMetric`, `HealthCheck`, and `Alert`.
    - `app/schemas/`: Pydantic request/response contracts.
    - `app/services/`:
-     - `github_service.py`: GitHub URL/branch validation, accessibility checking, and isolated shallow cloning.
-     - `project_inspector.py`: static manifest inspection for Node.js and Python, including safe runtime start-command detection.
-     - `docker_builder.py`: Stage 2 isolated temporary Docker build container runner.
-     - `image_service.py`: Stage 3 persistent Docker image builder using server-generated hardened Dockerfiles.
-     - `deployment_service.py`: Stage 3 container deployment engine, localhost port allocator, lifecycle manager, and Nginx route generator.
-   - `app/api/routes/`: `/api/health`, `/api/applications/*`, `/api/builds/*`, `/api/deployments/*`, and `/apps/{deployment_id}/` access proxy.
-3. **Infrastructure (`infrastructure/`)** — PostgreSQL 16 via Docker Compose (`autohealcloud_net`), init DDL scripts (`infrastructure/postgres/init/`), and Nginx reverse-proxy config (`infrastructure/nginx/nginx.conf` + generated active route definitions in `infrastructure/nginx/generated/apps.conf`).
+     - `github_service.py`, `project_inspector.py`, `docker_builder.py` (Stages 1–2)
+     - `image_service.py`, `deployment_service.py` (Stage 3)
+     - `monitoring_service.py`: Docker `stats(stream=False)` metrics, HTTP health probing, and retention pruning.
+     - `health_service.py`: `HEALTHY` / `WARNING` / `CRITICAL` / `UNKNOWN` classification with sustained-breach and consecutive-failure confirmation.
+     - `alert_service.py`: Deduplicated incident alerts and automatic resolution on recovery.
+     - `monitoring_hub.py`: Shared asyncio WebSocket telemetry hub (one collector task per subscribed deployment).
+   - `app/api/routes/`: `/api/health`, `/api/applications/*`, `/api/builds/*`, `/api/deployments/*`, `/api/monitoring/*`, `/api/monitoring/ws/{deployment_id}`, and `/apps/{deployment_id}/`.
+3. **Infrastructure (`infrastructure/`)** — PostgreSQL 16 via Docker Compose (`autohealcloud_net`), init DDL scripts (`001..004*.sql`), and Nginx reverse-proxy config.
 4. **Documentation (`documentation/`)** — Architectural and API specifications.
 
 ---
 
-## Stage 3 Deployment Lifecycle & Port Allocation
+## Stage 4 Monitoring, Health & Alert Architecture
 
-1. **Pre-Flight Checks:**
-   - Rejects malformed UUIDs (`400`), missing applications (`404`), missing workspaces (`400`), duplicate active deployments (`409`), and builds not in `SUCCESS` state (`400`).
-2. **Image Management (`image_service.py`):**
-   - Generates a server-controlled `Dockerfile` (ignoring any untrusted repo `Dockerfile`) for Node.js (`node:20-alpine`) or Python (`python:3.12-slim`) with non-root `1000:1000` user, `PORT=8080`, and `HOST=0.0.0.0`.
-   - Builds and tags `autohealcloud/app-<app_prefix>:<build_prefix>` via Docker SDK and records `builds.image_tag`.
-3. **Port Allocation & Container Startup (`deployment_service.py`):**
-   - Scans `DEPLOY_PORT_MIN..DEPLOY_PORT_MAX` (`18000–18999`), skips ports reserved by active DB deployments, and verifies OS socket availability on `127.0.0.1`.
-   - Publishes `8080/tcp` strictly to `("127.0.0.1", assigned_port)` (never `0.0.0.0`) on an isolated bridge network (`autohealcloud_apps_net`).
-   - Applies non-root `1000:1000`, `privileged=False`, `cap_drop=["ALL"]`, `no-new-privileges:true`, memory (`256m`), CPU (`0.5` vCPU), PID (`64`) limits, `on-failure` restart policy (`MaximumRetryCount=3`), zero host mounts, and no Docker socket.
-4. **Secure Application Access & Nginx Integration:**
-   - `/apps/{deployment_id}/` validates `deployment_id`, verifies `deployment_status == RUNNING`, verifies `assigned_port` is within `18000–18999`, and proxies requests strictly to `127.0.0.1:{assigned_port}` without exposing Docker container internal IPs or host infrastructure ports.
-   - `sync_nginx_routes()` regenerates `infrastructure/nginx/generated/apps.conf` with active `RUNNING` routes only; stopped, failed, and deleted deployments are immediately excluded.
+### 1. Metrics Collection (`monitoring_service.py`)
+- Uses non-streaming Docker SDK calls (`container.stats(stream=False)` + `container.reload()`) on configurable intervals (`MONITORING_INTERVAL_SECONDS=5`) rather than unbounded streams.
+- **CPU %:** `(cpu_delta / system_delta) * online_cpus * 100.0` from `cpu_stats` and `precpu_stats`.
+- **Memory Usage & %:** `(usage - inactive_file_or_cache) / limit * 100.0` supporting both cgroups v1 and v2.
+- **Network I/O:** Summed `rx_bytes` and `tx_bytes` across all container interfaces.
+- **State, Uptime, Restarts, Exit Code:** Extracted from `State.Status`, `State.StartedAt`, `RestartCount`, `State.ExitCode`, and `State.Health.Status`.
+- **HTTP Health Probe:** Bounded 3-second `GET http://127.0.0.1:<assigned_port>/` within `[DEPLOY_PORT_MIN, DEPLOY_PORT_MAX]`.
 
-## Limitations (Stage 3)
-- Live health telemetry streams, automated crash recovery, AI diagnostics (GPT-4o-mini), and automated rollback are deferred to Stage 4+.
-- Automated `pytest` persistence runs against an isolated temporary SQLite DB via `dependency_overrides[get_db]`; PostgreSQL DDL is provided in `infrastructure/postgres/init/001..003*.sql`.
+### 2. Health Classification (`health_service.py`)
+- `UNKNOWN`: Docker daemon unavailable.
+- `CRITICAL`: Container `exited`/`dead`/`missing`/`stopped`, confirmed HTTP health failures (`>= MONITORING_HEALTH_FAILURE_CONFIRMATION_COUNT`, default `2`), critical memory (`>= 90%`), or sustained critical CPU (`>= 90%` for `>= MONITORING_SUSTAINED_BREACH_COUNT`, default `3` samples).
+- `WARNING`: Transient single HTTP failure, elevated CPU (`>= 70%`), or elevated memory (`>= 75%`).
+- `HEALTHY`: Container running, HTTP probe `< 500`, and resources below warning thresholds.
+
+### 3. Alert Engine & Retention
+- **Deduplication:** Open alerts are keyed by `(deployment_id, alert_type, resolved=False)` so continuing incidents update severity/description rather than spamming duplicate alerts.
+- **Auto-Resolution:** Resource, availability, and stop alerts automatically resolve once the underlying condition recovers; `CONTAINER_RESTART` fires when `restart_count` increases.
+- **Retention:** `prune_old_monitoring_records()` removes records older than `MONITORING_RETENTION_HOURS` (default `24h`) and caps per-deployment records at `MONITORING_MAX_RECORDS_PER_DEPLOYMENT` (default `500`).
+
+### 4. WebSocket Streaming & Security
+- All REST and WebSocket monitoring routes require `MONITORING_API_TOKEN` (`X-Monitoring-Token`, `Authorization: Bearer`, or `?token=...`), verify optional `application_id` ownership (`403` / WS `4003`), and enforce per-client sliding-window rate limits (`429` / WS `4029`).
+- `MonitoringHub` runs at most **one** background collector task per active `deployment_id` shared across all connected dashboard clients and cancels it immediately when the last subscriber disconnects.
+
+## Limitations (Stage 4)
+- Automated healing actions (auto-restart policies triggered by alerts, AI incident analysis with `GPT-4o-mini`, and automated deployment rollback) belong to Stage 5 and are not active yet.
+- Automated `pytest` persistence runs against an isolated temporary SQLite DB via `dependency_overrides[get_db]`; PostgreSQL DDL is provided in `infrastructure/postgres/init/001..004*.sql`.

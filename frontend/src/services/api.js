@@ -1,4 +1,45 @@
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+const MONITORING_TOKEN_STORAGE_KEY = 'autohealcloud_monitoring_token';
+
+export function getMonitoringToken() {
+  const envToken = (import.meta.env.VITE_MONITORING_TOKEN || '').trim();
+  if (envToken) return envToken;
+  try {
+    return (window.sessionStorage.getItem(MONITORING_TOKEN_STORAGE_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function setMonitoringToken(token) {
+  try {
+    if (token && token.trim()) {
+      window.sessionStorage.setItem(MONITORING_TOKEN_STORAGE_KEY, token.trim());
+    } else {
+      window.sessionStorage.removeItem(MONITORING_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function monitoringHeaders(extra = {}) {
+  const token = getMonitoringToken();
+  return {
+    ...(token ? { 'X-Monitoring-Token': token } : {}),
+    ...extra,
+  };
+}
+
+export function buildMonitoringWsUrl(deploymentId, applicationId) {
+  const token = getMonitoringToken();
+  const baseHttp = API_BASE_URL || window.location.origin;
+  const wsBase = baseHttp.replace(/^http/i, 'ws');
+  const params = new URLSearchParams();
+  if (token) params.set('token', token);
+  if (applicationId) params.set('application_id', applicationId);
+  return `${wsBase}/api/monitoring/ws/${encodeURIComponent(deploymentId)}?${params.toString()}`;
+}
 
 function buildUrl(path) {
   return API_BASE_URL ? `${API_BASE_URL}${path}` : path;
@@ -190,6 +231,56 @@ export async function deleteDeployment(deploymentId) {
     `/api/deployments/${encodeURIComponent(deploymentId)}`,
     { method: 'DELETE' },
     'Failed to delete deployment'
+  );
+}
+
+export async function getMonitoringOverview(refresh = true, signal) {
+  return requestJson(
+    `/api/monitoring/overview?refresh=${refresh ? 'true' : 'false'}`,
+    { method: 'GET', signal, headers: monitoringHeaders() },
+    'Failed to load monitoring overview'
+  );
+}
+
+export async function getDeploymentMetrics(deploymentId, applicationId, limit = 60, signal) {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (applicationId) params.set('application_id', applicationId);
+  return requestJson(
+    `/api/deployments/${encodeURIComponent(deploymentId)}/metrics?${params.toString()}`,
+    { method: 'GET', signal, headers: monitoringHeaders() },
+    'Failed to load deployment metrics'
+  );
+}
+
+export async function getDeploymentHealth(deploymentId, applicationId, signal) {
+  const params = new URLSearchParams();
+  if (applicationId) params.set('application_id', applicationId);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return requestJson(
+    `/api/deployments/${encodeURIComponent(deploymentId)}/health${qs}`,
+    { method: 'GET', signal, headers: monitoringHeaders() },
+    'Failed to check deployment health'
+  );
+}
+
+export async function getMonitoringAlerts(paramsObj = {}, signal) {
+  const params = new URLSearchParams();
+  if (paramsObj.deploymentId) params.set('deployment_id', paramsObj.deploymentId);
+  if (typeof paramsObj.resolved === 'boolean') params.set('resolved', String(paramsObj.resolved));
+  if (paramsObj.limit) params.set('limit', String(paramsObj.limit));
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return requestJson(
+    `/api/monitoring/alerts${qs}`,
+    { method: 'GET', signal, headers: monitoringHeaders() },
+    'Failed to load monitoring alerts'
+  );
+}
+
+export async function acknowledgeMonitoringAlert(alertId) {
+  return requestJson(
+    `/api/monitoring/alerts/${encodeURIComponent(alertId)}/acknowledge`,
+    { method: 'POST', headers: monitoringHeaders() },
+    'Failed to acknowledge alert'
   );
 }
 

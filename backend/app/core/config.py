@@ -45,6 +45,19 @@ class Settings(BaseSettings):
     deploy_network_name: str = Field(default="autohealcloud_apps_net")
     nginx_generated_dir: Optional[str] = Field(default=None)
 
+    # Stage 4: Monitoring, Health Intelligence, Retention & Security
+    monitoring_api_token: Optional[str] = Field(default=None)
+    monitoring_interval_seconds: int = Field(default=5, ge=2, le=60)
+    monitoring_retention_hours: int = Field(default=24, ge=1, le=720)
+    monitoring_max_records_per_deployment: int = Field(default=500, ge=20, le=10000)
+    monitoring_rate_limit_per_minute: int = Field(default=120, ge=10, le=5000)
+    monitoring_cpu_warning_percent: float = Field(default=70.0, ge=1.0, le=100.0)
+    monitoring_cpu_critical_percent: float = Field(default=90.0, ge=1.0, le=100.0)
+    monitoring_memory_warning_percent: float = Field(default=75.0, ge=1.0, le=100.0)
+    monitoring_memory_critical_percent: float = Field(default=90.0, ge=1.0, le=100.0)
+    monitoring_sustained_breach_count: int = Field(default=3, ge=1, le=20)
+    monitoring_health_failure_confirmation_count: int = Field(default=2, ge=1, le=10)
+
     postgres_host: Optional[str] = Field(default=None)
     postgres_port: int = Field(default=5432)
     postgres_db: Optional[str] = Field(default=None)
