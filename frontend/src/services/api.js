@@ -110,6 +110,38 @@ export async function getApplicationDetails(applicationId, signal) {
   );
 }
 
+export async function inspectApplication(applicationId) {
+  return requestJson(
+    `/api/applications/${encodeURIComponent(applicationId)}/inspect`,
+    { method: 'POST' },
+    'Project inspection failed'
+  );
+}
+
+export async function buildApplication(applicationId) {
+  return requestJson(
+    `/api/applications/${encodeURIComponent(applicationId)}/build`,
+    { method: 'POST' },
+    'Application build failed'
+  );
+}
+
+export async function listApplicationBuilds(applicationId, signal) {
+  return requestJson(
+    `/api/applications/${encodeURIComponent(applicationId)}/builds`,
+    { method: 'GET', signal },
+    'Failed to load build history'
+  );
+}
+
+export async function getBuildDetails(buildId, signal) {
+  return requestJson(
+    `/api/builds/${encodeURIComponent(buildId)}`,
+    { method: 'GET', signal },
+    'Failed to load build details'
+  );
+}
+
 export function getConfiguredApiBaseUrl() {
   return API_BASE_URL || 'Relative (/api proxy)';
 }

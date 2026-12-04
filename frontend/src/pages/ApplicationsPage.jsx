@@ -6,17 +6,24 @@ import {
   Eye,
   GitBranch,
   GitFork,
+  Hammer,
   Loader2,
   RefreshCw,
+  SearchCode,
   ShieldCheck,
 } from 'lucide-react';
+import ApplicationBuildPanel from '../components/ApplicationBuildPanel';
 import ApplicationDetailsModal from '../components/ApplicationDetailsModal';
 import { Card, CardContent, CardHeader } from '../components/Card';
 import EmptyState from '../components/EmptyState';
 import StatusBadge from '../components/StatusBadge';
 import {
+  buildApplication,
   cloneRepository,
   getApplicationDetails,
+  getBuildDetails,
+  inspectApplication,
+  listApplicationBuilds,
   listApplications,
   registerApplication,
   validateRepository,
@@ -47,12 +54,63 @@ export default function ApplicationsPage() {
   const [detailsError, setDetailsError] = useState(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
 
+  // Stage 2: Inspection & Build state
+  const [activeBuildApp, setActiveBuildApp] = useState(null);
+  const [inspection, setInspection] = useState(null);
+  const [inspecting, setInspecting] = useState(false);
+  const [inspectError, setInspectError] = useState(null);
+
+  const [building, setBuilding] = useState(false);
+  const [buildError, setBuildError] = useState(null);
+  const [latestBuild, setLatestBuild] = useState(null);
+
+  const [builds, setBuilds] = useState([]);
+  const [loadingBuilds, setLoadingBuilds] = useState(false);
+  const [buildsError, setBuildsError] = useState(null);
+
+  const loadBuilds = useCallback(async (applicationId, signal) => {
+    if (!applicationId) return;
+    setLoadingBuilds(true);
+    setBuildsError(null);
+    try {
+      const data = await listApplicationBuilds(applicationId, signal);
+      setBuilds(Array.isArray(data?.items) ? data.items : []);
+    } catch (err) {
+      if (err.name === 'AbortError') return;
+      setBuildsError(err.message || 'Unable to load build history.');
+    } finally {
+      setLoadingBuilds(false);
+    }
+  }, []);
+
+  const selectAppForBuild = useCallback(
+    (app) => {
+      setActiveBuildApp(app);
+      setInspection(null);
+      setInspectError(null);
+      setBuildError(null);
+      setLatestBuild(null);
+      setBuilds([]);
+      if (app?.id) {
+        loadBuilds(app.id);
+      }
+    },
+    [loadBuilds]
+  );
+
   const loadApplications = useCallback(async (signal) => {
     setLoadingList(true);
     setListError(null);
     try {
       const data = await listApplications(signal);
-      setApplications(Array.isArray(data?.items) ? data.items : []);
+      const items = Array.isArray(data?.items) ? data.items : [];
+      setApplications(items);
+      setActiveBuildApp((prev) => {
+        if (prev && items.some((item) => item.id === prev.id)) {
+          return prev;
+        }
+        return items[0] || null;
+      });
     } catch (err) {
       if (err.name === 'AbortError') return;
       setListError(err.message || 'Unable to load applications from backend.');
@@ -66,6 +124,13 @@ export default function ApplicationsPage() {
     loadApplications(controller.signal);
     return () => controller.abort();
   }, [loadApplications]);
+
+  useEffect(() => {
+    if (!activeBuildApp?.id) return;
+    const controller = new AbortController();
+    loadBuilds(activeBuildApp.id, controller.signal);
+    return () => controller.abort();
+  }, [activeBuildApp?.id, loadBuilds]);
 
   async function handleValidate(event) {
     event.preventDefault();
@@ -137,6 +202,7 @@ export default function ApplicationsPage() {
       setBranchName('');
       setApplicationName('');
       await loadApplications();
+      selectAppForBuild(registered);
     } catch (err) {
       setNotification({
         type: 'error',
@@ -161,6 +227,83 @@ export default function ApplicationsPage() {
       setDetailsError(err.message || 'Unable to load application details.');
     } finally {
       setLoadingDetails(false);
+    }
+  }
+
+  async function handleInspect(applicationId) {
+    const target = applications.find((item) => item.id === applicationId);
+    if (target && activeBuildApp?.id !== target.id) {
+      selectAppForBuild(target);
+    }
+    setInspecting(true);
+    setInspectError(null);
+
+    try {
+      const result = await inspectApplication(applicationId);
+      setInspection(result);
+      setNotification({
+        type: result.supported ? 'success' : 'error',
+        title: result.supported ? 'Project Inspection Complete' : 'Unsupported or Incomplete Project',
+        message: result.supported
+          ? `Detected ${result.detected_framework} (${result.package_manager}).`
+          : result.errors?.[0] || 'Project is not supported by the build engine.',
+      });
+    } catch (err) {
+      setInspectError(err.message || 'Failed to inspect project.');
+      setNotification({
+        type: 'error',
+        title: 'Inspection Failed',
+        message: err.message,
+      });
+    } finally {
+      setInspecting(false);
+    }
+  }
+
+  async function handleBuild(applicationId) {
+    const target = applications.find((item) => item.id === applicationId);
+    if (target && activeBuildApp?.id !== target.id) {
+      selectAppForBuild(target);
+    }
+    setBuilding(true);
+    setBuildError(null);
+
+    try {
+      const result = await buildApplication(applicationId);
+      setLatestBuild(result);
+      await loadBuilds(applicationId);
+
+      if (result.build_status === 'SUCCESS') {
+        setNotification({
+          type: 'success',
+          title: 'Application Build Succeeded',
+          message: `Build ${result.build_id.slice(0, 8)} completed cleanly (${result.detected_framework}/${result.package_manager}).`,
+        });
+      } else {
+        setNotification({
+          type: 'error',
+          title: 'Application Build Failed',
+          message: result.build_error_summary || 'Build finished with FAILED status.',
+        });
+      }
+    } catch (err) {
+      setBuildError(err.message || 'Failed to execute application build.');
+      setNotification({
+        type: 'error',
+        title: 'Build Request Failed',
+        message: err.message,
+      });
+    } finally {
+      setBuilding(false);
+    }
+  }
+
+  async function handleSelectBuild(buildId) {
+    try {
+      const data = await getBuildDetails(buildId);
+      setLatestBuild(data);
+    } catch (err) {
+      setBuildError(err.message || 'Unable to fetch build details.');
     }
   }
 
@@ -338,7 +481,7 @@ export default function ApplicationsPage() {
       <Card>
         <CardHeader
           title="Registered Applications"
-          description="Applications cloned and persisted in PostgreSQL."
+          description="Select an application to inspect its project manifests, run an isolated build, or view build history."
           action={
             <button
               type="button"
@@ -384,51 +527,100 @@ export default function ApplicationsPage() {
                     <th className="px-5 py-3 font-medium">Branch</th>
                     <th className="px-5 py-3 font-medium">Status</th>
                     <th className="px-5 py-3 font-medium">Created</th>
-                    <th className="px-5 py-3 text-right font-medium">Details</th>
+                    <th className="px-5 py-3 text-right font-medium">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/80">
-                  {applications.map((app) => (
-                    <tr
-                      key={app.id}
-                      className="transition-colors hover:bg-surface-850/50"
-                    >
-                      <td className="px-5 py-3.5 font-medium text-slate-100">
-                        {app.application_name}
-                      </td>
-                      <td className="px-5 py-3.5 font-mono text-xs text-slate-300">
-                        {app.repository_owner}/{app.repository_name}
-                      </td>
-                      <td className="px-5 py-3.5">
-                        <span className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-300">
-                          <GitBranch className="h-3.5 w-3.5 text-slate-500" />
-                          {app.branch_name}
-                        </span>
-                      </td>
-                      <td className="px-5 py-3.5">
-                        <StatusBadge variant="healthy" label={app.status} />
-                      </td>
-                      <td className="px-5 py-3.5 text-xs text-slate-400">
-                        {formatDate(app.created_at)}
-                      </td>
-                      <td className="px-5 py-3.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => handleViewDetails(app.id)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-surface-950 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-indigo-500/50 hover:text-indigo-300"
+                  {applications.map((app) => {
+                    const isSelected = activeBuildApp?.id === app.id;
+                    return (
+                      <tr
+                        key={app.id}
+                        onClick={() => selectAppForBuild(app)}
+                        className={`cursor-pointer transition-colors hover:bg-surface-850/50 ${
+                          isSelected ? 'bg-indigo-500/5' : ''
+                        }`}
+                      >
+                        <td className="px-5 py-3.5 font-medium text-slate-100">
+                          {app.application_name}
+                        </td>
+                        <td className="px-5 py-3.5 font-mono text-xs text-slate-300">
+                          {app.repository_owner}/{app.repository_name}
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <span className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-300">
+                            <GitBranch className="h-3.5 w-3.5 text-slate-500" />
+                            {app.branch_name}
+                          </span>
+                        </td>
+                        <td className="px-5 py-3.5">
+                          <StatusBadge variant="healthy" label={app.status} />
+                        </td>
+                        <td className="px-5 py-3.5 text-xs text-slate-400">
+                          {formatDate(app.created_at)}
+                        </td>
+                        <td
+                          className="px-5 py-3.5 text-right"
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          <Eye className="h-3.5 w-3.5" />
-                          <span>View</span>
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleInspect(app.id)}
+                              disabled={inspecting || building}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-surface-950 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-indigo-500/50 hover:text-indigo-300 disabled:opacity-50"
+                            >
+                              <SearchCode className="h-3.5 w-3.5" />
+                              <span>Inspect</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleBuild(app.id)}
+                              disabled={inspecting || building}
+                              className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2.5 py-1.5 text-xs font-medium text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-50"
+                            >
+                              <Hammer className="h-3.5 w-3.5" />
+                              <span>Build</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleViewDetails(app.id)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-700/80 bg-surface-950 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-600 hover:text-white"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              <span>Details</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
         </CardContent>
       </Card>
+
+      {/* Stage 2: Build & Inspection Panel */}
+      <ApplicationBuildPanel
+        application={activeBuildApp}
+        inspection={inspection}
+        inspecting={inspecting}
+        inspectError={inspectError}
+        building={building}
+        buildError={buildError}
+        latestBuild={latestBuild}
+        builds={builds}
+        loadingBuilds={loadingBuilds}
+        buildsError={buildsError}
+        onInspect={handleInspect}
+        onBuild={handleBuild}
+        onRefreshBuilds={loadBuilds}
+        onSelectBuild={handleSelectBuild}
+      />
 
       {detailsOpen && (
         <ApplicationDetailsModal

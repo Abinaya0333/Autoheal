@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes.applications import router as applications_router
+from app.api.routes.builds import applications_build_router, builds_router
 from app.api.routes.health import router as health_router
 from app.core.config import get_settings
 from app.core.database import init_db
@@ -29,8 +30,8 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title=settings.app_name,
-        version="0.2.0",
-        description="AutoHealCloud self-hosted mini-cloud platform API (Stage 1).",
+        version="0.3.0",
+        description="AutoHealCloud self-hosted mini-cloud platform API (Stage 2).",
         lifespan=lifespan,
     )
 
@@ -45,6 +46,8 @@ def create_app() -> FastAPI:
     register_exception_handlers(app)
     app.include_router(health_router, prefix="/api")
     app.include_router(applications_router, prefix="/api")
+    app.include_router(applications_build_router, prefix="/api")
+    app.include_router(builds_router, prefix="/api")
 
     return app
 

@@ -2,8 +2,8 @@
 
 **AutoHealCloud** is a self-hosted mini-cloud hosting platform built for the **Clash of Commits** hackathon. Its goal is to build, run, isolate, monitor, and automatically roll back user repositories with AI-assisted diagnostics.
 
-> **Current Status: Stage 1 — GitHub Repository Integration**
-> Stage 1 adds public GitHub HTTPS repository validation, safe shallow cloning into isolated workspaces, PostgreSQL `applications` persistence (`READY` status), application listing, and detail inspection in the dark-themed React UI. Container builds, live routing, monitoring streams, and AI-driven rollback remain deferred to later stages.
+> **Current Status: Stage 2 — Automated Application Build Engine**
+> Stage 2 adds static repository inspection (Node.js & Python manifest detection), validated build configuration planning, isolated temporary Docker build container execution via Docker SDK for Python, PostgreSQL `builds` persistence, and frontend inspection/build controls. Live runtime deployment, reverse proxy routing, telemetry streaming, and AI rollback remain deferred to later stages.
 
 ---
 
@@ -25,30 +25,34 @@
 AutoHealCloud/
 ├── frontend/                   # React + Vite + Tailwind CSS dark dashboard
 │   ├── src/
-│   │   ├── components/         # Reusable UI components (Sidebar, Header, Card, StatCard, etc.)
+│   │   ├── components/         # Reusable UI components (Sidebar, Header, Card, BuildPanel, etc.)
 │   │   ├── pages/              # Route views (Dashboard, Applications, Deployments, Monitoring, Settings)
-│   │   └── services/           # API client helpers (GET /api/health)
+│   │   └── services/           # API client helpers (/api/health, /api/applications, /api/builds)
 ├── backend/                    # FastAPI control-plane API
 │   ├── app/
-│   │   ├── api/routes/         # API route handlers (health.py)
+│   │   ├── api/routes/         # API route handlers (health.py, applications.py, builds.py)
 │   │   ├── core/               # Settings, SQLAlchemy database config, structured error handlers
-│   │   └── main.py             # FastAPI application factory & CORS middleware
+│   │   ├── models/             # ORM models (Application, Build)
+│   │   ├── schemas/            # Pydantic schemas
+│   │   ├── services/           # GitHub service, project inspector, isolated Docker builder
+│   │   └── main.py             # FastAPI application factory, lifespan & CORS middleware
 │   └── tests/                  # Pytest suite
 ├── infrastructure/             # Container and hosting infrastructure config
 │   ├── docker-compose.yml      # PostgreSQL 16 service (localhost-bound, env-driven)
-│   ├── postgres/               # Reserved for future DB init scripts
+│   ├── postgres/init/          # PostgreSQL DDL initialization scripts
 │   └── nginx/                  # Reserved for future reverse proxy config
 ├── documentation/              # Architecture and API reference docs
 │   ├── architecture.md
 │   └── api.md
 ├── .env.example                # Root environment variable template
-└── .gitignore                  # Excludes .env, virtualenvs, node_modules, build artifacts
+└── .gitignore                  # Excludes .env, workspaces/, virtualenvs, node_modules, dist/
 ```
 
-### Security Defaults (Stage 0)
+### Security Controls (Stage 0–2)
 - **No hardcoded credentials:** Database and service settings are loaded strictly from environment variables (`.env` is excluded from Git).
-- **No Docker socket exposure:** `infrastructure/docker-compose.yml` runs only PostgreSQL and does not mount `/var/run/docker.sock`.
-- **No untrusted code execution:** Repository cloning and container builds are disabled in Stage 0.
+- **Safe GitHub integration:** Only public `https://github.com/<owner>/<repo>` URLs are permitted, using non-interactive `git` subprocesses without credential helpers or shell invocation.
+- **Static inspection:** `package.json`, lockfiles, `requirements.txt`, and `pyproject.toml` are parsed statically without executing package scripts on the host.
+- **Isolated container builds:** Builds run inside temporary non-root (`1000:1000`) Docker containers with `privileged=False`, `cap_drop=["ALL"]`, `no-new-privileges`, CPU/memory/PID/timeout limits, no host volume mounts, and no Docker socket exposure.
 - **Localhost binding & CORS:** PostgreSQL binds to `127.0.0.1` by default, and CORS is restricted to local frontend dev origins.
 
 For deeper design notes, see [documentation/architecture.md](documentation/architecture.md).
@@ -132,3 +136,12 @@ Verifies that the FastAPI control-plane service is running.
   "service": "auto-heal-cloud"
 }
 ```
+
+### Stage 1 & Stage 2 Endpoints
+- `POST /api/applications/validate` — Validate a public GitHub HTTPS URL and remote accessibility.
+- `POST /api/applications/clone` — Shallow-clone a repository into an isolated UUID workspace.
+- `POST /api/applications` — Register a cloned application in PostgreSQL (`READY`).
+- `GET /api/applications` & `GET /api/applications/{application_id}` — List and inspect registered applications.
+- `POST /api/applications/{application_id}/inspect` — Statically detect framework, package manager, and build commands.
+- `POST /api/applications/{application_id}/build` — Create a build record (`PENDING -> INSPECTING -> BUILDING -> SUCCESS | FAILED`) and build inside an isolated Docker container.
+- `GET /api/applications/{application_id}/builds` & `GET /api/builds/{build_id}` — Retrieve build history and individual build details.

@@ -308,6 +308,11 @@ def _resolve_safe_workspace_dir(settings: Settings, application_id: str) -> Path
     return target_dir
 
 
+def resolve_workspace_dir(settings: Settings, application_id: str) -> Path:
+    """Public helper returning the verified isolated workspace path for an application."""
+    return _resolve_safe_workspace_dir(settings, application_id)
+
+
 def verify_cloned_workspace(settings: Settings, application_id: str) -> bool:
     """Confirm that an application_id maps to an existing cloned workspace directory."""
     try:

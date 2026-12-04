@@ -97,13 +97,13 @@ export default function Sidebar({ activePage, onNavigate, isOpen, onClose }) {
         <div className="border-t border-slate-800/80 p-4">
           <div className="rounded-lg border border-slate-800 bg-surface-950/70 px-3 py-2.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-300">GitHub Integration</span>
+              <span className="text-xs font-medium text-slate-300">Build Engine</span>
               <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-300">
-                STAGE 1
+                STAGE 2
               </span>
             </div>
             <p className="mt-1 text-[11px] text-slate-500">
-              Repository validation & cloning active
+              Inspection & isolated Docker builds active
             </p>
           </div>
         </div>

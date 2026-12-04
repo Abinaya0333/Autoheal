@@ -34,11 +34,18 @@ const PLATFORM_MODULES = [
     notes: 'Applications schema and environment-driven PostgreSQL connection configured.',
   },
   {
-    name: 'Container Engine & AI Recovery',
-    stack: 'Docker SDK + Nginx + GPT-4o-mini',
+    name: 'Automated Build Engine',
+    stack: 'Docker SDK + Node.js / Python Inspectors',
+    status: 'Stage 2 Active',
+    variant: 'accent',
+    notes: 'Static project inspection, isolated build containers, and PostgreSQL build history active.',
+  },
+  {
+    name: 'Runtime Deployment & AI Recovery',
+    stack: 'Nginx + WebSockets + GPT-4o-mini',
     status: 'Deferred',
     variant: 'neutral',
-    notes: 'Container builds, live routing, monitoring, and auto-rollback begin in Stage 2+.',
+    notes: 'Live routing, container deployment, telemetry, and auto-rollback begin in Stage 3+.',
   },
 ];
 
@@ -118,7 +125,7 @@ export default function DashboardPage({ healthState }) {
           icon={Container}
           label="Active Containers"
           value="0"
-          caption="Container execution begins in Stage 2+"
+          caption="Runtime deployment begins in Stage 3+"
           badge={<StatusBadge variant="neutral" label="Not Deployed" showDot={false} />}
         />
 

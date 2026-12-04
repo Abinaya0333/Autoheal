@@ -31,6 +31,10 @@ class Settings(BaseSettings):
 
     workspace_root: Optional[str] = Field(default=None)
     git_timeout_seconds: int = Field(default=60, ge=5, le=300)
+    build_timeout_seconds: int = Field(default=180, ge=15, le=900)
+    build_memory_limit: str = Field(default="512m")
+    build_nano_cpus: int = Field(default=1_000_000_000, ge=250_000_000, le=4_000_000_000)
+    build_pids_limit: int = Field(default=128, ge=32, le=512)
 
     postgres_host: Optional[str] = Field(default=None)
     postgres_port: int = Field(default=5432)
